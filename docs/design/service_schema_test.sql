@@ -135,6 +135,14 @@ begin;
   select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'D3','SUPPRESSED',3)$q$, '23514');
   insert into svc.pipeline_run values ('run1',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,5,0,now(),now(),null);
   select t.fails('대조가 맞지 않는 승인 거부', $q$insert into svc.pipeline_run values ('run2',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,4,0,now(),now(),null)$q$, '23514');
+  -- 건수가 하나라도 비면 비교 결과가 NULL이 되어 제약을 통과할 수 있으므로 열마다 확인한다
+  select t.fails('건수가 빈 승인 거부: ' || c.name, format($q$insert into svc.pipeline_run values ('run3',1,'EMPLOYMENT','2026-12-23','ACCEPTED',%s,now(),now(),null)$q$, c.counts), '23514')
+    from (values ('입력','null,720,5,0'), ('적재','725,null,5,0'), ('격리','725,720,null,0'), ('다시 읽은 중복','725,720,5,null')) c(name, counts);
+  select t.fails('정해지지 않은 실행 상태 거부', $q$insert into svc.pipeline_run values ('run3',1,'EMPLOYMENT','2026-12-23','DONE',725,720,5,0,now(),now(),null)$q$, '23514');
+  savepoint running;
+  insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, started_at) values ('run3',1,'LMS','2026-12-23','RUNNING',now()), ('run4',1,'LMS','2026-12-23','FAILED',now());
+  select t.eq('건수가 아직 없는 실행 중·실패 기록은 저장', (select count(*) from svc.pipeline_run where read_count is null), 2);
+  rollback to savepoint running;
   select t.ctx(2,null,null) \g /dev/null
   insert into svc.release values ('r1-nuri',2,'2026-12-23');
   insert into svc.published_university values (2,'r1-nuri','2026-12-23','SUCCEEDED');

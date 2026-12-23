@@ -205,10 +205,14 @@ create table svc.metric_value (
 );
 create table svc.pipeline_run (
   run_id text primary key, university_id int not null references svc.university, source_code text not null, as_of_date date not null,
-  status text not null, read_count int, valid_count int, quarantined_count int, reread_count int,
+  status text not null check (status in ('RUNNING','FAILED','BLOCKED','ACCEPTED')),
+  read_count int, valid_count int, quarantined_count int, reread_count int,
   started_at timestamptz not null, ended_at timestamptz, error_code text,
   unique (run_id, university_id),
-  check (status <> 'ACCEPTED' or read_count = valid_count + quarantined_count + reread_count)
+  -- 건수가 비어 있으면 비교 결과가 NULL이 되어 제약을 통과하므로 먼저 확인한다
+  check (status <> 'ACCEPTED' or (
+    read_count is not null and valid_count is not null and quarantined_count is not null and reread_count is not null
+    and read_count = valid_count + quarantined_count + reread_count))
 );
 create table svc.quarantine_item (                     -- 원본 값은 저장하지 않는다
   run_id text not null, university_id int not null, source_table text not null, row_no int not null,
