@@ -16,6 +16,8 @@ psql -X -q -h "$WORK" -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 create role migrator  login nosuperuser bypassrls;   -- Neon의 기본 소유자와 같은 조건
 create database svc owner migrator;
 SQL
+# 시험용 비밀번호는 실행할 때마다 새로 만들고 저장하지 않는다
+export PUBLISHER_PASSWORD="$(head -c 18 /dev/urandom | base64)" APP_USER_PASSWORD="$(head -c 18 /dev/urandom | base64)"
 psql -X -q -h "$WORK" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$HERE/service_roles.sql"
 psql_as migrator -f "$HERE/service_schema.sql"
 psql_as postgres -At -c "select version()"
