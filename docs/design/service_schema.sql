@@ -1,0 +1,336 @@
+-- 서비스 DB 구조 초안 (설계 검증용). 설명은 ../01_data-design.md
+-- 실행 계정: migrator. 역할 3개는 미리 SQL CREATE ROLE로 만든다(run_test.sh 참고).
+-- 1단계에서 정식 마이그레이션 파일로 옮긴다.
+\set ON_ERROR_STOP on
+
+create schema svc;
+grant usage on schema svc to app_user, publisher;
+
+-- ── 1. 사용자 문맥 ─────────────────────────────────────────────
+-- 트랜잭션이 끝난 연결에서는 값이 NULL이 아니라 ''로 남으므로 NULLIF가 필요하다.
+create function svc.ctx_university() returns int  language sql stable as $$ select nullif(current_setting('app.university_id', true), '')::int $$;
+create function svc.ctx_user()       returns int  language sql stable as $$ select nullif(current_setting('app.user_id', true), '')::int $$;
+create function svc.ctx_role()       returns text language sql stable as $$ select nullif(current_setting('app.role', true), '') $$;
+create function svc.ctx_person()     returns uuid language sql stable as $$ select nullif(current_setting('app.person_key', true), '')::uuid $$;
+
+-- ── 2. 공용·관리 테이블 ─────────────────────────────────────────
+-- 전체에 1행만 있는 게시 상태. 대학 정보가 없으므로 RLS 예외 목록에 둔다.
+create table svc.published_state (
+  only_row    boolean primary key default true check (only_row),
+  active_slot text not null check (active_slot in ('a','b')),
+  switched_at timestamptz not null default '-infinity',
+  min_gap     interval not null default '60 seconds'
+);
+insert into svc.published_state(active_slot) values ('a');
+
+create table svc.university (
+  university_id int primary key,
+  code      text not null unique,
+  name      text not null,
+  sido_code text not null
+);
+create table svc.sso_config (
+  issuer        text primary key,
+  university_id int references svc.university,      -- NULL: 플랫폼 소속
+  client_id     text not null,
+  unique (issuer, university_id)
+);
+create table svc.user_account (
+  user_id       int generated always as identity primary key,
+  university_id int references svc.university,      -- NULL: 플랫폼 소속
+  issuer        text not null references svc.sso_config,
+  subject       text not null,
+  role          text not null,
+  person_key    uuid,                               -- 학생 또는 교수의 가명 키
+  is_active     boolean not null default true,
+  unique (issuer, subject),
+  foreign key (issuer, university_id) references svc.sso_config (issuer, university_id),
+  check (role in ('STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF','UNIV_ADMIN','PLATFORM_ADMIN','DATA_OPERATOR')),
+  check ((role in ('PLATFORM_ADMIN','DATA_OPERATOR')) = (university_id is null)),
+  check ((role in ('STUDENT','PROFESSOR')) = (person_key is not null))
+);
+create table svc.access_log (
+  log_id        bigint generated always as identity primary key,
+  accessed_at   timestamptz not null default now(),
+  university_id int not null references svc.university,
+  user_id       int not null references svc.user_account,
+  role          text not null,
+  student_key   uuid not null,
+  resource      text not null
+);
+
+-- ── 3. 슬롯 테이블 (학생 상세) ──────────────────────────────────
+create table svc.department (
+  slot text not null, university_id int not null, department_key text not null,
+  name text not null, college text not null,
+  primary key (slot, university_id, department_key)
+) partition by list (slot);
+create table svc.student (
+  slot text not null, university_id int not null, student_key uuid not null,
+  department_key text not null, status_code text not null, grade_level smallint,
+  admission_year smallint not null, graduated_on date,
+  primary key (slot, university_id, student_key)
+) partition by list (slot);
+create table svc.student_scope (                    -- 역할별 조회 범위를 한 곳에서 판단
+  slot text not null, university_id int not null, student_key uuid not null,
+  career_scope boolean not null, project_scope boolean not null,
+  primary key (slot, university_id, student_key)
+) partition by list (slot);
+create table svc.professor (
+  slot text not null, university_id int not null, professor_key uuid not null, department_key text not null,
+  primary key (slot, university_id, professor_key)
+) partition by list (slot);
+create table svc.advisor_assignment (
+  slot text not null, university_id int not null, student_key uuid not null, professor_key uuid not null,
+  started_on date not null, ended_on date,
+  primary key (slot, university_id, student_key, professor_key, started_on)
+) partition by list (slot);
+create index on svc.advisor_assignment (university_id, professor_key);
+create table svc.student_pii (
+  slot text not null, university_id int not null, student_key uuid not null,
+  student_no text not null, full_name text not null, phone text, email text,
+  primary key (slot, university_id, student_key)
+) partition by list (slot);
+create table svc.grade_record (                     -- 교과목 이수 사실
+  slot text not null, university_id int not null, grade_id bigint not null, student_key uuid not null,
+  course_name text not null, year smallint not null, term text not null, credits numeric(3,1) not null, is_passed boolean not null,
+  primary key (slot, university_id, grade_id)
+) partition by list (slot);
+create index on svc.grade_record (university_id, student_key);
+create table svc.grade_score (                      -- 원점수와 등급
+  slot text not null, university_id int not null, grade_id bigint not null, student_key uuid not null,
+  raw_score numeric(5,2), letter_grade text,
+  primary key (slot, university_id, grade_id)
+) partition by list (slot);
+create index on svc.grade_score (university_id, student_key);
+create table svc.lms_enrollment (
+  slot text not null, university_id int not null, enrollment_id bigint not null, student_key uuid not null,
+  course_name text not null, status_code text not null, progress_pct numeric(5,2) not null, completed_at timestamptz,
+  primary key (slot, university_id, enrollment_id)
+) partition by list (slot);
+create index on svc.lms_enrollment (university_id, student_key);
+create table svc.employment (
+  slot text not null, university_id int not null, student_key uuid not null, survey_year smallint not null,
+  outcome_code text not null, company_name text, work_sido_code text, employed_on date,
+  primary key (slot, university_id, student_key, survey_year)
+) partition by list (slot);
+create table svc.company (
+  slot text not null, university_id int not null, company_key text not null,
+  name text not null, sido_code text, agreement_from date, agreement_to date,
+  primary key (slot, university_id, company_key)
+) partition by list (slot);
+create table svc.internship (
+  slot text not null, university_id int not null, internship_id text not null, student_key uuid not null,
+  company_key text not null, year smallint not null, started_on date not null, ended_on date not null, status_code text not null,
+  check (ended_on >= started_on),
+  primary key (slot, university_id, internship_id)
+) partition by list (slot);
+create index on svc.internship (university_id, student_key);
+create table svc.program_participation (
+  slot text not null, university_id int not null, participation_id bigint not null, student_key uuid not null,
+  program_name text not null, year smallint not null, status_code text not null,
+  primary key (slot, university_id, participation_id)
+) partition by list (slot);
+create index on svc.program_participation (university_id, student_key);
+
+-- 파티션과 외래키. 부모끼리 외래키를 걸면 비활성 슬롯을 비울 수 없으므로 같은 슬롯끼리만 건다.
+do $$
+declare t text; s text; child text;
+begin
+  for t in select c.relname from pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p' loop
+    foreach s in array array['a','b'] loop
+      execute format('create table svc.%I partition of svc.%I for values in (%L)', t||'_'||s, t, s);
+    end loop;
+  end loop;
+  foreach s in array array['a','b'] loop
+    execute format('alter table svc.%I add foreign key (slot, university_id, department_key) references svc.%I', 'student_'||s, 'department_'||s);
+    execute format('alter table svc.%I add foreign key (slot, university_id, department_key) references svc.%I', 'professor_'||s, 'department_'||s);
+    execute format('alter table svc.%I add foreign key (slot, university_id, professor_key) references svc.%I', 'advisor_assignment_'||s, 'professor_'||s);
+    execute format('alter table svc.%I add foreign key (slot, university_id, company_key) references svc.%I', 'internship_'||s, 'company_'||s);
+    execute format('alter table svc.%I add foreign key (slot, university_id, grade_id) references svc.%I', 'grade_score_'||s, 'grade_record_'||s);
+    foreach child in array array['student_scope','advisor_assignment','student_pii','grade_record','lms_enrollment','employment','internship','program_participation'] loop
+      execute format('alter table svc.%I add foreign key (slot, university_id, student_key) references svc.%I', child||'_'||s, 'student_'||s);
+    end loop;
+  end loop;
+end $$;
+
+-- ── 4. 지표·운영 이력 테이블 ─────────────────────────────────────
+create table svc.release (
+  release_id    text primary key,
+  university_id int not null references svc.university,
+  as_of_date    date not null,
+  published_at  timestamptz not null default now(),
+  unique (university_id, as_of_date),
+  unique (release_id, university_id)
+);
+create table svc.published_university (
+  university_id       int primary key references svc.university,
+  release_id          text references svc.release,     -- 현재 화면에 보이는 게시. NULL: 아직 없음
+  last_attempt_as_of  date not null,
+  last_attempt_status text not null check (last_attempt_status in ('SUCCEEDED','FAILED')),
+  last_attempt_at     timestamptz not null default now()
+);
+create table svc.metric_value (
+  release_id text not null, university_id int not null,
+  metric_code text not null, formula_version smallint not null, ref_year smallint not null,
+  department_key text not null default '*',            -- '*': 대학 전체
+  department_name text,
+  segment text not null default '*',                   -- 예: 현장실습 참여/미참여
+  status text not null check (status in ('OK','SUPPRESSED','NOT_COMPUTABLE')),
+  numerator numeric, denominator numeric, value numeric, target_value numeric, base_value numeric,
+  primary key (release_id, metric_code, formula_version, ref_year, department_key, segment),
+  foreign key (release_id, university_id) references svc.release (release_id, university_id) on delete cascade,
+  -- 숨긴 값은 서비스 DB에 숫자 자체를 저장하지 않는다.
+  check (status = 'OK' or (numerator is null and denominator is null and value is null))
+);
+create table svc.pipeline_run (
+  run_id text primary key, university_id int not null references svc.university, source_code text not null, as_of_date date not null,
+  status text not null, read_count int, valid_count int, quarantined_count int, reread_count int,
+  started_at timestamptz not null, ended_at timestamptz, error_code text,
+  check (status <> 'ACCEPTED' or read_count = valid_count + quarantined_count + reread_count)
+);
+create table svc.quarantine_item (                     -- 원본 값은 저장하지 않는다
+  run_id text not null references svc.pipeline_run on delete cascade, university_id int not null,
+  row_no int not null, source_record_id text, column_name text, reason_code text not null, is_derived boolean not null default false,
+  primary key (run_id, row_no, reason_code)
+);
+
+-- ── 5. RLS ─────────────────────────────────────────────────────
+do $$
+declare r record;
+begin
+  for r in select c.oid::regclass as t from pg_class c
+           where c.relnamespace = 'svc'::regnamespace and c.relkind in ('r','p') and c.relname <> 'published_state' loop
+    execute format('alter table %s enable row level security', r.t);
+    execute format('alter table %s force row level security', r.t);
+  end loop;
+  -- 게시 계정: 문맥에 설정한 대학만 읽고, 비활성 슬롯에만 쓴다.
+  for r in select c.oid::regclass as t from pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p' loop
+    execute format('create policy pub_read on %s for select to publisher using (university_id = (select svc.ctx_university()))', r.t);
+    execute format('create policy pub_write on %s for insert to publisher with check (university_id = (select svc.ctx_university())
+                    and slot <> (select active_slot from svc.published_state))', r.t);
+  end loop;
+  for r in select ('svc.'||n)::regclass as t from unnest(array['release','published_university','metric_value','pipeline_run','quarantine_item']) n loop
+    execute format('create policy pub_all on %s for all to publisher using (university_id = (select svc.ctx_university()))
+                    with check (university_id = (select svc.ctx_university()))', r.t);
+  end loop;
+  -- 앱 계정: 소속 대학의 활성 슬롯만. 학과·기업은 대학 소속이면 조회 가능.
+  for r in select ('svc.'||n)::regclass as t from unnest(array['department','company']) n loop
+    execute format('create policy app_read on %s for select to app_user using (university_id = (select svc.ctx_university())
+                    and slot = (select active_slot from svc.published_state))', r.t);
+  end loop;
+  -- 학생 단위 테이블: 볼 수 있는 학생은 student_scope 정책 하나가 결정하고, 열람 가능한 역할만 여기서 좁힌다.
+  for r in select ('svc.'||n)::regclass as t, roles from (values
+      ('student',               array['STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF']),
+      ('student_pii',           array['STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF']),
+      ('employment',            array['STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF']),
+      ('internship',            array['STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF']),
+      ('program_participation', array['STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF']),
+      ('grade_record',          array['STUDENT','PROFESSOR','CAREER_STAFF']),
+      ('grade_score',           array['STUDENT','PROFESSOR']),
+      ('lms_enrollment',        array['STUDENT','PROFESSOR'])) v(n, roles) loop
+    execute format('create policy app_read on %s for select to app_user using (university_id = (select svc.ctx_university())
+                    and slot = (select active_slot from svc.published_state)
+                    and (select svc.ctx_role()) = any (%L::text[])
+                    and student_key in (select s.student_key from svc.student_scope s))', r.t, r.roles);
+  end loop;
+end $$;
+
+create policy app_read on svc.professor for select to app_user using (
+  university_id = (select svc.ctx_university()) and slot = (select active_slot from svc.published_state)
+  and (select svc.ctx_role()) = 'PROFESSOR' and professor_key = (select svc.ctx_person()));
+create policy app_read on svc.advisor_assignment for select to app_user using (
+  university_id = (select svc.ctx_university()) and slot = (select active_slot from svc.published_state)
+  and (select svc.ctx_role()) = 'PROFESSOR' and professor_key = (select svc.ctx_person()) and ended_on is null);
+create policy app_read on svc.student_scope for select to app_user using (
+  university_id = (select svc.ctx_university()) and slot = (select active_slot from svc.published_state)
+  and case (select svc.ctx_role())
+        when 'STUDENT'       then student_key = (select svc.ctx_person())
+        when 'PROFESSOR'     then student_key in (select a.student_key from svc.advisor_assignment a)
+        when 'CAREER_STAFF'  then career_scope
+        when 'PROJECT_STAFF' then project_scope
+        else false end);
+
+create policy app_read on svc.metric_value for select to app_user using (
+  university_id = (select svc.ctx_university())
+  and ((select svc.ctx_role()) in ('CAREER_STAFF','PROJECT_STAFF','UNIV_ADMIN')
+    or ((select svc.ctx_role()) = 'PROFESSOR' and department_key in (select p.department_key from svc.professor p))));
+create policy app_read on svc.release for select to app_user using (
+  university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'DATA_OPERATOR');
+create policy app_read on svc.published_university for select to app_user using (
+  university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'DATA_OPERATOR');
+create policy app_read on svc.pipeline_run for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
+  or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
+create policy app_read on svc.quarantine_item for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
+  or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
+
+create policy app_read on svc.university for select to app_user using (
+  university_id = (select svc.ctx_university()) or (select svc.ctx_role()) in ('PLATFORM_ADMIN','DATA_OPERATOR'));
+create policy app_write on svc.university for all to app_user
+  using ((select svc.ctx_role()) = 'PLATFORM_ADMIN') with check ((select svc.ctx_role()) = 'PLATFORM_ADMIN');
+create policy app_write on svc.sso_config for all to app_user
+  using ((select svc.ctx_role()) = 'PLATFORM_ADMIN') with check ((select svc.ctx_role()) = 'PLATFORM_ADMIN');
+-- 대학 관리자는 소속 대학 사용자만 관리한다. 플랫폼 역할은 만들 수 없다.
+create policy app_admin on svc.user_account for all to app_user
+  using ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()))
+  with check ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())
+              and role not in ('PLATFORM_ADMIN','DATA_OPERATOR'));
+create policy app_self on svc.user_account for select to app_user using (user_id = (select svc.ctx_user()));
+create policy app_insert on svc.access_log for insert to app_user with check (
+  university_id = (select svc.ctx_university()) and user_id = (select svc.ctx_user()) and role = (select svc.ctx_role()));
+create policy app_read on svc.access_log for select to app_user using (
+  (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()));
+
+-- ── 6. 허용된 SECURITY DEFINER 함수 3개 ──────────────────────────
+-- 로그인 직후에는 문맥이 없어 user_account가 0행이므로, 발급자와 subject가 정확히 맞는 1명만 돌려준다.
+create function svc.auth_lookup(p_issuer text, p_subject text)
+returns table (user_id int, university_id int, role text, person_key uuid)
+language sql stable security definer set search_path = '' as $$
+  select u.user_id, u.university_id, u.role, u.person_key from svc.user_account u
+  where u.issuer = p_issuer and u.subject = p_subject and u.is_active $$;
+
+-- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
+create function svc.reset_inactive_slot() returns text
+language plpgsql security definer set search_path = '' set lock_timeout = '2s' as $$
+declare st svc.published_state; target text; list text;
+begin
+  select * into strict st from svc.published_state for update;
+  if clock_timestamp() < st.switched_at + st.min_gap then
+    raise exception '전환 후 % 이 지나지 않아 슬롯을 비울 수 없습니다', st.min_gap;
+  end if;
+  target := case st.active_slot when 'a' then 'b' else 'a' end;
+  select string_agg(format('svc.%I', c.relname||'_'||target), ', ') into list
+    from pg_catalog.pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p';
+  execute 'truncate only ' || replace(list, ', ', ', only ');
+  return target;
+end $$;
+
+create function svc.analyze_inactive_slot() returns void
+language plpgsql security definer set search_path = '' as $$
+declare target text; n text;
+begin
+  select case active_slot when 'a' then 'b' else 'a' end into strict target from svc.published_state;
+  for n in select c.relname from pg_catalog.pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p' loop
+    execute format('analyze svc.%I', n||'_'||target);
+  end loop;
+end $$;
+
+-- ── 7. 권한 ────────────────────────────────────────────────────
+revoke all on all functions in schema svc from public;
+grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person() to app_user, publisher;
+grant execute on function svc.auth_lookup(text, text) to app_user;
+grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot() to publisher;
+do $$
+declare r record;
+begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 조회할 수 없다.
+  for r in select c.oid::regclass as t from pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p' loop
+    execute format('grant select on %s to app_user', r.t);
+    execute format('grant select, insert on %s to publisher', r.t);
+  end loop;
+end $$;
+grant select on svc.published_state to app_user, publisher;
+grant update (active_slot, switched_at) on svc.published_state to publisher;
+grant select on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to app_user;
+grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to publisher;
+grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;
+grant select, insert on svc.access_log to app_user;
