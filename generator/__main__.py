@@ -43,7 +43,7 @@ def generate(out, names=SETS, seed=SEED):
                 for day in timeline.DAYS:
                     rows = timeline.replay({"EMPLOYMENT": initial["EMPLOYMENT"]}, [e for e in events if e["table"] == "EMPLOYMENT"],
                                            timeline.collected_at(day))["EMPLOYMENT"]
-                    write.write_employment(folder / code / "employment" / day.isoformat(), rows, builder.u.encoding)
+                    write.write_employment(folder / code / "employment" / day.isoformat(), rows, builder.u.encoding, day)
                 info |= {"changes": days, "daily": timeline.daily_counts(tables, days)}
                 continue
             injections = []

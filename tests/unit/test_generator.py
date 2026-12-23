@@ -17,7 +17,7 @@ from generator import reference, write
 ROOT = Path(__file__).resolve().parents[2]
 UNIVS = ("GAON", "NURI")
 # 모든 파일의 해시를 합친 값. 생성기를 일부러 바꿨을 때만 새 값으로 고친다
-ALL_FILES = "809d8640762d60d584661797d79a0d2fc58900df992044a7df2e5a0f63317dfc"
+ALL_FILES = "b0dc6ab221ea3b67ebb7422df96610c728fa3257e570465248b8d799e1052386"
 
 
 @pytest.fixture(scope="session")

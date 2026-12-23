@@ -1,0 +1,4 @@
+# 가온대학교. 코드 매핑과 학번 형식은 검증 단계를 만들 때 추가한다
+id = 1
+code = "GAON"
+employment_encoding = "utf-8"

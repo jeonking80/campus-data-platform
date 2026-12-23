@@ -1,0 +1,138 @@
+"""파일 원천: 취업 CSV(COL-03~05, COL-16)와 산학협력 엑셀(COL-15, COL-17)"""
+import hashlib
+import io
+import json
+from datetime import date
+
+import openpyxl
+import pytest
+
+from harness import ROWS, World, employment_csv, put_employment
+from generator import inject, write
+from generator.clean import Builder
+from generator.reference import UNIVERSITIES
+from pipeline import settings
+from pipeline.sources import SOURCES, SourceRejected, parse_employment, parse_industry, text
+
+DAY = date(2026, 12, 23)
+def put_industry(world, body):
+    folder = world.inbox / world.runner.univ.code / "industry"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "industry.xlsx").write_bytes(body)
+
+
+def test_col03_cp949(pg, lms, tmp_path):
+    world = World(pg, tmp_path, "NURI")
+    put_employment(world, employment_csv(ROWS, "cp949"))
+    assert world.run("EMPLOYMENT", DAY) == "ACCEPTED"
+    first, second = world.table("EMPLOYMENT")
+    assert first["company_name"] == "가상뷁산업" and first["work_sido"] == "경남" and first["_row_no"] == 1
+    assert second["company_name"] is None and second["employed_on"] is None      # 빈 칸은 NULL
+
+
+@pytest.mark.parametrize("name, changes, detail", (
+    ("COL-04", {"rows": 3}, "행 수가 manifest와 다름"),
+    ("COL-05", {"sha256": "0" * 64}, "SHA-256이 manifest와 다름"),
+    ("COL-16", {"as_of": "2026-12-22"}, "다른 기준일의 파일")))
+def test_bad_manifest_fails(world, name, changes, detail):
+    body = employment_csv(ROWS)
+    put_employment(world, body, **changes)
+    assert world.run("EMPLOYMENT", DAY) == "FAILED"
+    run = world.last("EMPLOYMENT")
+    assert (run["failure"], run["failure_detail"], run["retries"], world.clock.waits) == ("FILE_REJECTED", detail, 0, [])
+    # 받은 파일은 남기고 정제하지 않는다. manifest.json이 없으므로 완성된 원본이 아니다
+    assert [k.rsplit("/run=", 1)[1].split("/", 1)[1] for k in world.storage.files] == ["original/employment.csv", "original/manifest.json"]
+    assert body in world.storage.files.values() and world.processed == [] and run["collected_at"] is None
+
+
+def test_truncated_file_fails(world):
+    body = employment_csv(ROWS)
+    put_employment(world, body[:-20], sha256=hashlib.sha256(body).hexdigest(), rows=2)
+    assert world.run("EMPLOYMENT", DAY) == "FAILED"
+
+
+@pytest.mark.parametrize("body, detail", (
+    (employment_csv(ROWS).replace(b"work_sido", b"home_sido"), "열 이름이 양식과 다름"),
+    (employment_csv([*ROWS, (3, "N22-01236")]), "3번째 행의 열 수가 다름"),
+    (employment_csv(ROWS, "cp949"), "CSV를 읽을 수 없음"),
+    (b"", "열 이름이 양식과 다름")))
+def test_malformed_csv_is_rejected(body, detail):
+    manifest = json.dumps({"rows": max(0, body.count(b"\n") - 1), "sha256": hashlib.sha256(body).hexdigest(), "as_of": "2026-12-23"})
+    with pytest.raises(SourceRejected, match=detail):
+        parse_employment(body, manifest, "utf-8", DAY)
+
+
+@pytest.mark.parametrize("manifest", ("", "[]", '{"rows": 2}'))
+def test_malformed_manifest_is_rejected(manifest):
+    with pytest.raises(SourceRejected, match="manifest.json의 형식이 다름"):
+        parse_employment(employment_csv(ROWS), manifest, "utf-8", DAY)
+
+
+@pytest.mark.parametrize("univ", UNIVERSITIES)
+def test_error_set_keeps_every_row(univ):
+    """오류 21종이 든 파일도 수집은 되고, 값과 행 번호가 그대로다. 오류를 가려내는 것은 검증 단계의 일이다"""
+    builder = Builder(UNIVERSITIES[univ])
+    tables, _ = inject.all_errors(builder, builder.build()[0])
+    encoding = settings.universities()[univ].employment_encoding
+    body = write.csv_bytes(tables["EMPLOYMENT"], encoding)
+    manifest = json.dumps({"rows": len(tables["EMPLOYMENT"]), "sha256": hashlib.sha256(body).hexdigest(), "as_of": "2026-12-23"})
+    found = {**parse_employment(body, manifest, encoding, DAY).rows, **parse_industry(write.xlsx_bytes(tables)).rows}
+    for t in (*SOURCES["EMPLOYMENT"], *SOURCES["INDUSTRY"]):
+        assert [r[0] for r in found[t.name]] == list(range(1, len(tables[t.name]) + 1))
+        assert [[(v or "").removesuffix(" 00:00:00") for v in r[1:]] for r in found[t.name]] == [[text(v) or "" for v in r.values()] for r in tables[t.name]]
+
+
+# ── 엑셀 ─────────────────────────────────────────────
+
+def workbook(change=None):
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    samples = {"기업": ["C-0001", "가상산업0001", "부산", date(2024, 1, 1), None], "활동": ["C-0001", date(2026, 3, 2), "공동연구", None],
+               "현장실습": ["I-00001", "2022010001", "C-0001", 2026, date(2026, 6, 22), date(2026, 8, 16), "수료", "Y"], "사업목표": [2026, "COMPANY_COUNT", 1, 50, 2023, 40]}
+    for t in SOURCES["INDUSTRY"]:
+        sheet = book.create_sheet(t.source_name)
+        sheet.append(list(t.columns))
+        sheet.append(samples[t.source_name])
+    if change:
+        change(book)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_col15_no_new_industry_file(world):
+    """새 파일이 없는 날은 실패가 아니며, 마지막으로 승인된 파일과 받은 시각을 쓴다"""
+    assert world.run("INDUSTRY", date(2026, 12, 21)) == "NO_NEW_FILE" and world.last("INDUSTRY", date(2026, 12, 21)) is None
+    put_industry(world, workbook())
+    assert world.run("INDUSTRY", date(2026, 12, 22)) == "ACCEPTED"
+    assert world.run("INDUSTRY", DAY) == "NO_NEW_FILE"
+    used = world.ops.accepted(1, "INDUSTRY")
+    assert used["as_of"] == date(2026, 12, 22) and used["file_received_at"] is not None and len(world.processed) == 1
+    put_industry(world, workbook(lambda b: b["활동"].append(["C-0001", date(2026, 4, 1), "기술자문", None])))
+    assert world.run("INDUSTRY", DAY) == "ACCEPTED" and len(world.table("COMPANY_ACTIVITY")) == 2
+
+
+@pytest.mark.parametrize("change", (
+    lambda b: b.remove(b["활동"]), lambda b: b.create_sheet("메모"), lambda b: b["기업"].cell(1, 3, "지역"),
+    lambda b: b["기업"].cell(1, 6, "비고"), lambda b: b["기업"].cell(2, 6, "제목 없는 열"), lambda b: b["사업목표"].delete_cols(6)))
+def test_col17_wrong_layout_rejects_file(world, change):
+    put_industry(world, workbook(change))
+    assert world.run("INDUSTRY", DAY) == "FAILED"
+    run = world.last("INDUSTRY")
+    assert run["failure"] == "FILE_REJECTED" and "양식과 다름" in run["failure_detail"] and world.processed == []
+
+
+def test_broken_excel_is_rejected():
+    with pytest.raises(SourceRejected, match="열 수 없음"):
+        parse_industry(workbook()[:-100])
+
+
+def test_excel_details():
+    """빈 줄은 건너뛰고 행 번호는 지킨다. 끝 칸이 비어도 열 수가 같다. 오류값은 문자로 남겨 검증 단계에서 격리한다"""
+    def change(book):
+        sheet = book["기업"]
+        sheet.append([])
+        sheet.append(["C-0002", "가상산업0002", None, "#REF!", None])
+        sheet.cell(4, 4).data_type = "e"
+    company = parse_industry(workbook(change)).rows["COMPANY"]
+    assert company == [(1, "C-0001", "가상산업0001", "부산", "2024-01-01 00:00:00", None), (3, "C-0002", "가상산업0002", None, "#REF!", None)]

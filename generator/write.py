@@ -9,6 +9,8 @@ from datetime import date, datetime
 
 from openpyxl import Workbook
 
+from .reference import AS_OF
+
 HAKSA = ("DEPT", "PROFESSOR", "STUDENT", "ADVISOR", "COURSE", "GRADE")
 LMS = ("LMS_COURSE", "LMS_ENROLLMENT", "PROGRAM", "PROGRAM_PARTICIPATION")
 SHEETS = {"COMPANY": "기업", "COMPANY_ACTIVITY": "활동", "INTERNSHIP": "현장실습", "KPI_TARGET": "사업목표"}
@@ -59,10 +61,10 @@ def save(path, data):
     path.write_bytes(data)
 
 
-def write_employment(folder, rows, encoding):
+def write_employment(folder, rows, encoding, as_of):
     data = csv_bytes(rows, encoding)
     save(folder / "employment.csv", data)
-    save(folder / "manifest.json", json_bytes({"file": "employment.csv", "rows": len(rows), "sha256": hashlib.sha256(data).hexdigest()}, indent=2))
+    save(folder / "manifest.json", json_bytes({"file": "employment.csv", "as_of": as_of, "rows": len(rows), "sha256": hashlib.sha256(data).hexdigest()}, indent=2))
 
 
 def write_databases(folder, tables):
@@ -73,5 +75,5 @@ def write_databases(folder, tables):
 
 def write_university(folder, tables, encoding):
     write_databases(folder, tables)
-    write_employment(folder / "employment", tables["EMPLOYMENT"], encoding)
+    write_employment(folder / "employment", tables["EMPLOYMENT"], encoding, AS_OF)
     save(folder / "industry" / "industry.xlsx", xlsx_bytes(tables))

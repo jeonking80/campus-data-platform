@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -70,7 +71,7 @@ def is_date(text):
 
 def is_number(text):
     try:
-        return float(text) == float(text)
+        return math.isfinite(float(text))
     except ValueError:
         return False
 

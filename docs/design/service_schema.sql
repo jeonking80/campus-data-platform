@@ -188,7 +188,8 @@ create table svc.published_university (
 );
 create table svc.metric_value (
   release_id text not null, university_id int not null,
-  metric_code text not null, formula_version smallint not null, ref_year smallint not null,
+  metric_code text not null, formula_version smallint not null,
+  ref_year smallint not null,       -- 0: 연도 구분 없음 (GRAD_QUARANTINED_COUNT)
   department_key text not null default '*',            -- '*': 대학 전체
   department_name text,
   segment text not null default '*',                   -- 예: 현장실습 참여/미참여

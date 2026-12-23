@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 실행 환경과 저장소 연동을 확인했고 가상 데이터를 생성할 수 있습니다. 수집과 정제는 아직 없습니다.
+현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 원천에서 수집해 저장하는 것까지 됩니다. 검증과 정제는 아직 없습니다.
 
 ## 문서
 
@@ -22,7 +22,7 @@
 
 Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하지 않았습니다.
 
-**1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다.
+**1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다. 이미 만들었다면 새로 생긴 항목만 더합니다.
 
 ```bash
 uv run python scripts/init_env.py
@@ -37,7 +37,7 @@ docker compose --profile job pull glue
 **3. 원천과 저장소 시작**
 
 ```bash
-docker compose up -d --wait storage oracle lms
+docker compose up -d --wait storage oracle lms service-db
 ```
 
 **4. 시험 실행**
@@ -72,6 +72,22 @@ uv run python -m generator
 ```bash
 uv run pytest tests/unit
 ```
+
+### 원천에 넣고 수집 시험하기
+
+'로컬 실행'의 3번까지 마친 뒤, 만든 데이터를 Oracle과 LMS DB, 파일 폴더(`.local/inbox/`)에 넣습니다. **원천에 있던 데이터는 지워집니다.**
+
+```bash
+uv run python -m generator.load --set CLEAN
+```
+
+수집기의 실행 순서, 재시도, 증분 규칙은 PostgreSQL만으로 시험합니다.
+
+```bash
+uv run pytest tests/pipeline
+```
+
+Oracle과 저장소까지 쓰는 전체 흐름은 `tests/local`에 있습니다. 시험은 `TEST_`로 시작하는 스키마를 따로 만들어 쓰고 지우므로 위에서 넣은 데이터는 그대로입니다. 수집만 따로 실행하는 명령은 검증·정제를 만들 때 함께 추가합니다.
 
 ### 비밀번호 다시 만들기
 

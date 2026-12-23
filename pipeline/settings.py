@@ -1,0 +1,42 @@
+"""대학별 설정과 이 PC의 접속 정보"""
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass(frozen=True)
+class University:
+    id: int
+    code: str
+    employment_encoding: str
+
+    # 원천 DB에서 대학마다 따로 쓰는 스키마와 읽기 전용 계정
+    @property
+    def haksa_schema(self):
+        return f"{self.code}_HAKSA"
+
+    @property
+    def lms_schema(self):
+        return self.code.lower()
+
+
+def universities():
+    found = [University(**tomllib.loads(p.read_text(encoding="utf-8"))) for p in sorted((Path(__file__).parent / "universities").glob("*.toml"))]
+    return {u.code: u for u in found}
+
+
+def load_env(path=ROOT / ".env"):
+    """.env의 값. 포트처럼 실행할 때 환경 변수로 준 값이 우선한다"""
+    values = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line and not line.startswith("#"))
+    return {**values, **{k: v for k, v in os.environ.items() if k in values or k.endswith("_PORT")}}
+
+
+def oracle_dsn(env):
+    return f"127.0.0.1:{env.get('ORACLE_PORT', '1521')}/FREEPDB1"
+
+
+def postgres(env, port_name, default_port, **params):
+    return {"host": "127.0.0.1", "port": int(env.get(port_name, default_port)), "connect_timeout": 10, **params}

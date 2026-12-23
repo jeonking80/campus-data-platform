@@ -17,7 +17,7 @@ dev = ["pytest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "tests/unit"]
 markers = ["local: 로컬 Docker가 필요한 시험"]
 
 [tool.uv]
