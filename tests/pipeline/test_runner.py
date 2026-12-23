@@ -4,10 +4,11 @@ import threading
 from contextlib import contextmanager
 from datetime import date, timedelta
 
+import oracledb
 import psycopg
 import pytest
 
-from harness import ROWS, World, employment_csv, enroll, kst, put_employment
+from harness import ROWS, World, employment_csv, enroll, kst, put_employment, put_industry, workbook
 from pipeline import ops as ops_module
 from pipeline.runner import DEPENDS, blocking_failures
 from pipeline.sources import SOURCES, Postgres, SourceUnavailable
@@ -60,6 +61,14 @@ def test_unexpected_error_is_not_retried_or_leaked(world, lms, caplog):
     assert "2022010001" not in run["failure_detail"] + caplog.text and "김가온" not in caplog.text
 
 
+@pytest.mark.parametrize("error", (oracledb.InterfaceError("2022010001"), oracledb.DatabaseError(), psycopg.DataError("2022010001")))
+def test_unusual_driver_error_is_recorded(world, caplog, error):
+    """오류 번호가 없는 드라이버 예외도 실패로 기록한다"""
+    world.verdict["LMS"] = error
+    assert world.run("LMS", DAY) == "FAILED"
+    assert world.last("LMS")["failure_detail"].startswith(type(error).__name__) and "2022010001" not in world.last("LMS")["failure_detail"] + caplog.text
+
+
 def test_changed_structure_records_error_number(world, lms):
     lms.execute("alter table gaon.program rename column year to year_no")
     try:
@@ -94,6 +103,14 @@ def test_col14_lms_failure_stops_only_enrollment(world):
     assert [s for s, _ in world.processed[done:]] == ["LMS", "LMS_ENROLL"]      # 이미 승인된 원천은 다시 하지 않는다
 
 
+def test_locked_parent_without_history(world):
+    """뒤 원천만 실행된 적이 있고 앞 원천은 다른 곳에서 처음 실행 중인 경우"""
+    world.run("LMS_ENROLL", DAY)
+    with world.ops.lock(1, "HAKSA"):
+        results = world.runner.run_day(DAY)
+    assert results["HAKSA"] == "LOCKED" and results["LMS_ENROLL"] == "NOT_STARTED"
+
+
 def test_blocked_source_waits_for_operator(world):
     world.verdict["LMS"] = "BLOCKED"
     assert world.runner.run_day(DAY)["LMS_ENROLL"] == "NOT_STARTED"
@@ -109,6 +126,35 @@ def test_recollect_runs_following_sources_again(world):
     done = len(world.processed)
     world.runner.run_day(DAY, recollect=["LMS"])
     assert [s for s, _ in world.processed[done:]] == ["LMS", "LMS_ENROLL"]
+
+
+@pytest.mark.parametrize("source, following", (("LMS", ["LMS_ENROLL"]), ("HAKSA", ["HAKSA_GRADE", "LMS", "LMS_ENROLL", "EMPLOYMENT", "INDUSTRY"])))
+@pytest.mark.parametrize("trouble", ("FAILED", "BLOCKED"))
+def test_following_sources_run_after_recollect_recovers(world, pg, source, following, trouble):
+    """모두 승인된 날에 앞 원천을 다시 수집하다 실패하거나 중단된 경우. 복구하면 옛 결과로 남은 뒤 원천도 다시 실행한다"""
+    put_employment(world, employment_csv(ROWS))
+    put_industry(world, workbook())
+    assert set(world.runner.run_day(DAY).values()) == {"ACCEPTED"}
+    world.verdict[source] = RuntimeError() if trouble == "FAILED" else "BLOCKED"
+    results = world.runner.run_day(DAY, recollect=[source])
+    assert results[source] == trouble and all(results[s] == "NOT_STARTED" for s in following)
+    world.verdict.clear()
+    done = len(world.processed)
+    if trouble == "BLOCKED":            # 운영자가 승인
+        with psycopg.connect(**pg["ops"]) as con:
+            con.execute("update pipeline_run set status = 'ACCEPTED' where run_id = %s", (world.last(source)["run_id"],))
+    assert set(world.runner.run_day(DAY).values()) == {"ACCEPTED"}
+    assert [s for s, _ in world.processed[done:]] == ([source] if trouble == "FAILED" else []) + following
+    done = len(world.processed)
+    world.runner.run_day(DAY)
+    assert len(world.processed) == done             # 다 맞춰졌으면 더 실행하지 않는다
+
+
+@pytest.mark.parametrize("recollect", ("HAKSA_GRADE", ["LMS", "없는 원천"]))
+def test_recollect_rejects_wrong_names(world, recollect):
+    with pytest.raises(ValueError, match="원천 이름"):
+        world.runner.run_day(DAY, recollect=recollect)
+    assert world.last("HAKSA") is None
 
 
 def test_dates(world):
@@ -221,6 +267,17 @@ def test_sunday_key_check(world, lms):
     assert len(world.table("LMS_ENROLLMENT_KEYS")) == 5 and world.table("PROGRAM_PARTICIPATION_KEYS") == []
 
 
+@pytest.mark.parametrize("value", ("2026-12-01T00:00:00+09:00", "2026-12-01 00:00:00.000000+09:00", "2026-11-30 15:00:00+00:00", "2026-12-01 00:00:00"))
+def test_same_time_in_other_notation(world, lms, value):
+    """정제 단계가 시각을 다른 모양으로 적어도 같은 시각이면 다시 읽지 않는다"""
+    world.run("LMS_ENROLL", date(2026, 12, 19))
+    enroll(lms, 1, kst(2026, 12, 1))
+    enroll(lms, 2, kst(2026, 12, 1))
+    world.state = {"LMS_ENROLLMENT": {"1": value, "2": "2026-13-45"}}
+    world.run("LMS_ENROLL", date(2026, 12, 20))
+    assert ids(world) == [2]            # 읽을 수 없는 값은 다른 것으로 본다
+
+
 def test_many_missed_rows(world, lms):
     world.run("LMS_ENROLL", date(2026, 12, 19))
     lms.execute("insert into gaon.enrollment select g, 's', 1, '2026-09-01', 'P', 0, null, '2026-12-01 00:00+09' from generate_series(1, 1201) g")
@@ -238,8 +295,9 @@ def test_key_check_schedule(world):
         world.verdict = {"LMS_ENROLL": RuntimeError()} if day == 20 else {}
         world.run("LMS_ENROLL", date(2026, 12, day))
         found[day] = checked()
+        if day != 20:                   # 키 목록 파일이 있을 때만 대조했다고 알린다
+            assert world.processed[-1][1].key_check == world.last("LMS_ENROLL", date(2026, 12, day))["key_check"] == found[day]
     assert found == {18: False, 19: False, 20: True, 21: True, 22: False, 27: True, 30: False}
-    assert world.last("LMS_ENROLL", date(2026, 12, 18))["key_check"]
 
 
 def test_missed_sunday_is_checked_later(world):

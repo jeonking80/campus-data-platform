@@ -8,6 +8,7 @@ import secrets
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
+import openpyxl
 import psycopg
 import pyarrow.parquet as pq
 import pytest
@@ -153,3 +154,25 @@ def put_employment(world, body, **changes):
     manifest = {"file": "employment.csv", "as_of": "2026-12-23", "rows": body.count(b"\n") - 1, "sha256": hashlib.sha256(body).hexdigest(), **changes}
     (folder / "employment.csv").write_bytes(body)
     (folder / "manifest.json").write_text(json.dumps(manifest))
+
+
+def put_industry(world, body):
+    folder = world.inbox / world.runner.univ.code / "industry"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "industry.xlsx").write_bytes(body)
+
+
+def workbook(change=None):
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    samples = {"기업": ["C-0001", "가상산업0001", "부산", date(2024, 1, 1), None], "활동": ["C-0001", date(2026, 3, 2), "공동연구", None],
+               "현장실습": ["I-00001", "2022010001", "C-0001", 2026, date(2026, 6, 22), date(2026, 8, 16), "수료", "Y"], "사업목표": [2026, "COMPANY_COUNT", 1, 50, 2023, 40]}
+    for t in SOURCES["INDUSTRY"]:
+        sheet = book.create_sheet(t.source_name)
+        sheet.append(list(t.columns))
+        sheet.append(samples[t.source_name])
+    if change:
+        change(book)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()

@@ -53,6 +53,8 @@ def add_missing(env_file):
         sys.exit(".env에 관리자 비밀번호가 없습니다. 데이터 볼륨과 함께 지우고 새로 만드세요.")
     if missing:
         with open(env_file, "a", encoding="utf-8") as f:
+            if text and not text.endswith("\n"):
+                f.write("\n")                  # 마지막 줄의 비밀번호에 이어 붙지 않게 한다
             f.write("".join(f"{name}={password()}\n" for name in missing))
     print(f"더했습니다: {', '.join(missing)}" if missing else "이미 모두 있어 바꾸지 않았습니다.")
 

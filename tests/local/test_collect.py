@@ -157,6 +157,16 @@ def test_col10_haksa_reader_is_read_only(haksa):
             assert error.value.args[0].full_code in ("ORA-01031", "ORA-41900", "ORA-00942"), statement
 
 
+def test_col10_lms_reader_is_read_only(haksa):
+    """적재기가 실제로 만든 LMS 계정"""
+    with psycopg.connect(**load.lms_login(ENV, "TEST_GAON"), autocommit=True) as con:
+        assert con.execute("select count(*) from test_gaon.course").fetchone() == (30,)
+        for statement in ("insert into test_gaon.course values (0, 'x')", "delete from test_gaon.course", "select * from test_gaon.course for update",
+                          "select * from test_gaon.course for share", "select * from test_nuri.course", "create table public.t (a int)"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                con.execute(statement)
+
+
 def test_haksa_snapshot_is_consistent(haksa):
     """성적을 읽은 뒤 키 목록을 읽기 전에 다른 접속에서 지워도, 같은 시점의 결과가 나온다"""
     class Deleting(Oracle):

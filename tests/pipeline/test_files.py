@@ -2,12 +2,12 @@
 import hashlib
 import io
 import json
+import zipfile
 from datetime import date
 
-import openpyxl
 import pytest
 
-from harness import ROWS, World, employment_csv, put_employment
+from harness import ROWS, World, employment_csv, put_employment, put_industry, workbook
 from generator import inject, write
 from generator.clean import Builder
 from generator.reference import UNIVERSITIES
@@ -15,12 +15,6 @@ from pipeline import settings
 from pipeline.sources import SOURCES, SourceRejected, parse_employment, parse_industry, text
 
 DAY = date(2026, 12, 23)
-def put_industry(world, body):
-    folder = world.inbox / world.runner.univ.code / "industry"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "industry.xlsx").write_bytes(body)
-
-
 def test_col03_cp949(pg, lms, tmp_path):
     world = World(pg, tmp_path, "NURI")
     put_employment(world, employment_csv(ROWS, "cp949"))
@@ -62,10 +56,13 @@ def test_malformed_csv_is_rejected(body, detail):
         parse_employment(body, manifest, "utf-8", DAY)
 
 
-@pytest.mark.parametrize("manifest", ("", "[]", '{"rows": 2}'))
+ONE_ROW = employment_csv(ROWS[:1])
+
+
+@pytest.mark.parametrize("manifest", ("", "[]", '{"rows": 1}', json.dumps({"rows": True, "sha256": hashlib.sha256(ONE_ROW).hexdigest(), "as_of": "2026-12-23"})))
 def test_malformed_manifest_is_rejected(manifest):
     with pytest.raises(SourceRejected, match="manifest.json의 형식이 다름"):
-        parse_employment(employment_csv(ROWS), manifest, "utf-8", DAY)
+        parse_employment(ONE_ROW, manifest, "utf-8", DAY)
 
 
 @pytest.mark.parametrize("univ", UNIVERSITIES)
@@ -84,20 +81,12 @@ def test_error_set_keeps_every_row(univ):
 
 # ── 엑셀 ─────────────────────────────────────────────
 
-def workbook(change=None):
-    book = openpyxl.Workbook()
-    book.remove(book.active)
-    samples = {"기업": ["C-0001", "가상산업0001", "부산", date(2024, 1, 1), None], "활동": ["C-0001", date(2026, 3, 2), "공동연구", None],
-               "현장실습": ["I-00001", "2022010001", "C-0001", 2026, date(2026, 6, 22), date(2026, 8, 16), "수료", "Y"], "사업목표": [2026, "COMPANY_COUNT", 1, 50, 2023, 40]}
-    for t in SOURCES["INDUSTRY"]:
-        sheet = book.create_sheet(t.source_name)
-        sheet.append(list(t.columns))
-        sheet.append(samples[t.source_name])
-    if change:
-        change(book)
-    out = io.BytesIO()
-    book.save(out)
-    return out.getvalue()
+def test_same_day_industry_file_is_recollected(world):
+    """오늘 승인한 파일이라도 다시 수집하라고 하면 한다"""
+    put_industry(world, workbook())
+    assert world.runner.run_day(DAY)["INDUSTRY"] == world.runner.run_day(DAY, recollect=["INDUSTRY"])["INDUSTRY"] == "ACCEPTED"
+    assert world.runner.run_day(DAY, recollect=["HAKSA"])["INDUSTRY"] == "ACCEPTED"
+    assert [s for s, _ in world.processed].count("INDUSTRY") == 3
 
 
 def test_col15_no_new_industry_file(world):
@@ -123,8 +112,18 @@ def test_col17_wrong_layout_rejects_file(world, change):
 
 
 def test_broken_excel_is_rejected():
-    with pytest.raises(SourceRejected, match="열 수 없음"):
+    with pytest.raises(SourceRejected, match="읽을 수 없음"):
         parse_industry(workbook()[:-100])
+
+
+def test_damaged_sheet_is_rejected():
+    """압축은 정상인데 시트의 내용이 깨진 파일. 시트는 나중에 읽히므로 여는 것만으로는 알 수 없다"""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(workbook())) as source, zipfile.ZipFile(out, "w") as target:
+        for name in source.namelist():
+            target.writestr(name, source.read(name)[:-30 if name == "xl/worksheets/sheet2.xml" else None])
+    with pytest.raises(SourceRejected, match="읽을 수 없음"):
+        parse_industry(out.getvalue())
 
 
 def test_excel_details():

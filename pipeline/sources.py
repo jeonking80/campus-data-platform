@@ -3,7 +3,7 @@ import csv
 import hashlib
 import io
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -122,9 +122,9 @@ class Oracle:
                 cur.execute("set transaction read only")
                 yield lambda sql, params=(): self._query(cur, sql, params)
         except oracledb.Error as e:
-            if e.args[0].full_code == "ORA-01466":      # 방금 구조가 바뀐 표는 잠시 뒤에 읽을 수 있다
+            if error_number(e) == "ORA-01466":      # 방금 구조가 바뀐 표는 잠시 뒤에 읽을 수 있다
                 raise SourceUnavailable("학사 DB의 표 구조가 방금 바뀜") from e
-            if e.args[0].isrecoverable or not con.is_healthy():
+            if any(getattr(a, "isrecoverable", False) for a in e.args) or not con.is_healthy():
                 raise SourceUnavailable("학사 DB와의 연결이 끊어짐") from e
             raise
         finally:
@@ -186,11 +186,11 @@ def read_database(db, tables, window=None, known=None):
                 where = " and ".join(f"{t.modified} {op} {db.placeholder.format(i)}" for i, (op, _) in enumerate(limits, 1))
                 rows = query(f"{select} where {where}{order}", [v for _, v in limits])
                 if known is not None:
-                    (key,), start = t.keys, text(db.moment(window.start))
+                    (key,) = t.keys
                     result.keys[t.name] = query(f"select {key}, {t.modified} from {db.schema}.{t.source_name}{order}")
                     seen = known.get(t.name, {})
-                    # 증분 범위보다 오래됐는데 상태에 없거나 수정 시각이 다른 행만 다시 읽는다
-                    missed = [k for k, modified in result.keys[t.name] if _moment(modified) < _moment(start) and seen.get(k) != modified]
+                    # 증분 범위보다 오래됐는데 상태에 없거나 수정 시각이 다른 행만 다시 읽는다. 표기가 달라도 같은 시각이면 같다
+                    missed = [k for k, modified in result.keys[t.name] if _moment(modified) < window.start and _moment(seen.get(k)) != _moment(modified)]
                     for i in range(0, len(missed), BATCH):
                         part = missed[i:i + BATCH]
                         marks = ", ".join(db.placeholder.format(n) for n in range(1, len(part) + 1))
@@ -202,12 +202,17 @@ def read_database(db, tables, window=None, known=None):
 def error_number(e):
     """DB 오류 번호. 문구와 달리 원래 값이 들어 있지 않다"""
     if isinstance(e, oracledb.Error):
-        return e.args[0].full_code
+        return next((a.full_code for a in e.args if hasattr(a, "full_code")), None)
     return e.sqlstate if isinstance(e, psycopg.Error) else None
 
 
 def _moment(value):
-    return datetime.fromisoformat(value)
+    """시간대가 없으면 한국 시간이다. 시각으로 읽을 수 없으면 None"""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=KST)
 
 
 # ── 파일 ─────────────────────────────────────────────
@@ -236,6 +241,8 @@ def parse_employment(body, manifest_body, encoding, as_of):
     try:
         manifest = json.loads(manifest_body)
         expected = manifest["rows"], manifest["sha256"], manifest["as_of"]
+        if type(expected[0]) is not int:        # True는 1과 같다고 비교된다
+            raise TypeError
     except (ValueError, KeyError, TypeError) as e:
         raise SourceRejected("manifest.json의 형식이 다름") from e
     if hashlib.sha256(body).hexdigest() != expected[1]:
@@ -258,11 +265,18 @@ def parse_employment(body, manifest_body, encoding, as_of):
 
 def parse_industry(body):
     """시트나 열 이름이 양식과 다르면 파일 전체를 거부한다"""
-    tables = SOURCES["INDUSTRY"]
     try:
-        book = openpyxl.load_workbook(io.BytesIO(body), read_only=True, data_only=True)     # 수식은 저장된 계산값을 읽는다
+        # 수식은 저장된 계산값을 읽는다. 시트의 내용은 행을 읽을 때 해석되므로 끝까지 읽어야 깨진 파일을 알 수 있다
+        with closing(openpyxl.load_workbook(io.BytesIO(body), read_only=True, data_only=True)) as book:
+            return _industry_rows(book)
+    except SourceRejected:
+        raise
     except Exception as e:                  # 깨진 파일은 라이브러리마다 다른 예외가 난다
-        raise SourceRejected("엑셀 파일을 열 수 없음") from e
+        raise SourceRejected("엑셀 파일을 읽을 수 없음") from e
+
+
+def _industry_rows(book):
+    tables = SOURCES["INDUSTRY"]
     if sorted(book.sheetnames) != sorted(t.source_name for t in tables):
         raise SourceRejected("시트 이름이 양식과 다름")
     result = Extract()

@@ -57,13 +57,14 @@ class Ops:
     def last(self, university_id, source, as_of):
         """그 기준일의 마지막 실행"""
         return self._one("""select * from pipeline_run where university_id = %s and source = %s and as_of = %s
-                            order by started_at desc, run_id desc limit 1""", (university_id, source, as_of))
+                            order by seq desc limit 1""", (university_id, source, as_of))
 
-    def accepted(self, university_id, source, before=None, key_check=False):
-        """가장 최근 기준일의 승인된 실행. before를 주면 그 기준일보다 앞에서 찾는다"""
+    def accepted(self, university_id, source, before=None, all_keys=False):
+        """가장 최근 기준일의 승인된 실행. before를 주면 그 기준일보다 앞에서 찾는다.
+        all_keys는 원천의 모든 행을 확인한 실행만 찾는다. 전체 키 대조를 했거나, 범위의 시작이 없는 최초 실행이다"""
         return self._one("""select * from pipeline_run where university_id = %s and source = %s and status = 'ACCEPTED'
-                            and (%s::date is null or as_of < %s) and (not %s or key_check)
-                            order by as_of desc, started_at desc, run_id desc limit 1""", (university_id, source, before, before, key_check))
+                            and (%s::date is null or as_of < %s) and (not %s or key_check or range_from is null)
+                            order by as_of desc, seq desc limit 1""", (university_id, source, before, before, all_keys))
 
 
 def login(env):

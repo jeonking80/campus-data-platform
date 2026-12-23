@@ -31,7 +31,7 @@ class Collected:
     prefix: str
     files: dict
     window: Window
-    key_check: bool
+    key_check: bool     # 참이면 files에 {표}_KEYS.parquet이 있다
 
 
 class Runner:
@@ -45,15 +45,19 @@ class Runner:
     # ── 대학 하나의 하루 ───────────────────────────────────
     def run_day(self, as_of, recollect=()):
         """{원천: 결과}. 이미 승인된 원천은 건너뛰므로, 실패를 고친 뒤 다시 부르면 남은 원천만 실행한다.
-        recollect에 적은 원천과 그 뒤의 원천은 승인됐어도 다시 수집한다"""
+        recollect에 적은 원천은 승인됐어도 다시 수집한다. 앞 원천이 새로 실행됐으면 뒤 원천도 다시 실행한다"""
+        if isinstance(recollect, str) or not set(recollect) <= set(DEPENDS):
+            raise ValueError(f"recollect에는 원천 이름의 목록을 넣어야 합니다: {', '.join(DEPENDS)}")
         self._check_date(as_of)
         results = {}
         for source, parents in DEPENDS.items():
-            again = source in recollect or any(p in recollect for p in parents)
-            last = self.ops.last(self.univ.id, source, as_of)
             if any(results[p] != "ACCEPTED" for p in parents):
                 results[source] = NOT_STARTED
-            elif last and last["status"] in ("ACCEPTED", "BLOCKED") and not again:
+                continue
+            last = self.ops.last(self.univ.id, source, as_of)
+            # 앞 원천보다 먼저 실행된 결과는 옛 학생 명단으로 검사한 것이다. 앞 원천이 실패했다가 나중에 복구돼도 여기서 찾는다
+            stale = last and any(self.ops.last(self.univ.id, p, as_of)["seq"] > last["seq"] for p in parents)
+            if last and last["status"] in ("ACCEPTED", "BLOCKED") and not stale and source not in recollect:
                 results[source] = last["status"]        # 중단된 실행은 운영자가 승인하거나 다시 수집하라고 해야 한다
             else:
                 results[source] = self.run_source(source, as_of)
@@ -72,15 +76,14 @@ class Runner:
             latest = self.ops.accepted(self.univ.id, source)
             if latest and latest["as_of"] > as_of:
                 raise ValueError("과거 기준일은 다시 수집할 수 없습니다. 저장된 원본으로 재처리하세요")
-            if source == "INDUSTRY" and not self._new_industry_file(latest):
-                return NO_NEW_FILE
             previous = self.ops.accepted(self.univ.id, source, before=as_of)
+            if source == "INDUSTRY" and not self._new_industry_file(previous):
+                return NO_NEW_FILE
             window = Window.of(as_of, previous and previous["as_of"]) if source in INCREMENTAL else None
-            compare = bool(previous) and source in INCREMENTAL and self._key_check_due(source, as_of)
-            key_check = compare or bool(window and window.start is None)
+            key_check = bool(previous) and source in INCREMENTAL and self._key_check_due(source, as_of)
             run_id = self.ops.start(self.univ.id, source, as_of, self.clock.now(), window and window.start, key_check)
             try:
-                known = self.known(source, previous["as_of"]) if compare else None
+                known = self.known(source, previous["as_of"]) if key_check else None
                 collected = self._collect(source, as_of, run_id, window, known, key_check)
                 self.ops.update(run_id, collected_at=self.clock.now())
                 status = self.process(source, collected)
@@ -105,7 +108,7 @@ class Runner:
 
     def _key_check_due(self, source, as_of):
         """마지막으로 모든 키를 확인한 기준일 뒤로 일요일이 지났는지. 일요일 실행이 실패하면 다음 날에도 참이다"""
-        last = self.ops.accepted(self.univ.id, source, before=as_of, key_check=True)
+        last = self.ops.accepted(self.univ.id, source, before=as_of, all_keys=True)
         sunday = as_of - timedelta(days=(as_of.weekday() + 1) % 7)
         return last is None or last["as_of"] < sunday
 
@@ -152,9 +155,10 @@ class Runner:
     def _industry_path(self):
         return self.inbox / self.univ.code / "industry" / "industry.xlsx"
 
-    def _new_industry_file(self, latest):
+    def _new_industry_file(self, previous):
+        """앞 기준일에 승인한 파일과 다른지. 오늘 승인한 파일은 다시 수집할 수 있어야 하므로 비교하지 않는다"""
         path = self._industry_path()
-        return path.exists() and not (latest and latest["file_sha256"] == receive(path).sha256)
+        return path.exists() and not (previous and previous["file_sha256"] == receive(path).sha256)
 
 
 def blocking_failures(results):
