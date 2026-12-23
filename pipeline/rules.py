@@ -11,7 +11,7 @@ HERE = Path(__file__).parent
 class Column:
     source: str
     name: str
-    kind: str                   # text, int, decimal(p,s), date, timestamp, code:이름, student, professor, company
+    kind: str                   # text, int, decimal(p,s), date, timestamp, code:이름, 형식을 정한 키(student, professor, company, internship)
     required: bool = True
     low: int = None
     high: int = None
@@ -130,7 +130,7 @@ RULES = {
         활동유형 activity_type text
         내용 content text ?""", parents=(("기업번호", "COMPANY", COMPANY),)),
     "INTERNSHIP": _rule("internship", "실습번호", f"""
-        실습번호 internship_id text
+        실습번호 internship_id internship
         학번 student_key student
         기업번호 company_key company
         연도 year int {YEAR}
@@ -168,4 +168,4 @@ def load(univ):
         return tomllib.loads(path.read_text(encoding="utf-8"))
     own, common = read(HERE / "universities" / f"{univ.lower()}.toml"), read(HERE / "codes.toml")
     sido = {name: code for code, names in common.pop("sido").items() for name in names}
-    return {"codes": {**common, **own["codes"], "sido": sido}, "formats": {**own["formats"], "company": r"C-\d{4}"}, "sido": own["sido"]}
+    return {"codes": {**common, **own["codes"], "sido": sido}, "formats": {**own["formats"], "company": r"C-\d{4}", "internship": r"I-\d{5}"}, "sido": own["sido"]}

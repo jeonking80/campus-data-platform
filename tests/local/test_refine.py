@@ -182,7 +182,7 @@ def test_every_refined_value(world, univ):
             moment = datetime.fromisoformat(v)
             return moment if moment.tzinfo else moment.replace(tzinfo=KST)
         name = c.kind.removeprefix("code:")
-        return v == "Y" if name == "yn" else codes[name][v] if name in codes else v
+        return v == "Y" if name == "yn" else codes[name][v] if c.kind.startswith("code:") and name in codes else v
 
     for table, rule in rules.RULES.items():
         columns = [c for c in rule.columns if not c.pii]

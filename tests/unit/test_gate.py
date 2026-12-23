@@ -26,6 +26,7 @@ def counts(fresh, cause, derived=0, reread=0, before=0, valid=None, **values):
     ("기준 정보의 파생 격리", "PROFESSOR", counts(100, 0, 1), True),
     ("VAL-52", "EMPLOYMENT", counts(100, 9, 5), False),
     ("VAL-54 분모 0", "GRADE", counts(0, 0, reread=300, before=5000, valid=5000), False),
+    ("기업 4건", "COMPANY", counts(60, 4), False), ("기업 5건", "COMPANY", counts(60, 5), True), ("기업 5.0%", "COMPANY", counts(100, 5), False),
     ("0건", "EMPLOYMENT", counts(0, 0), False)))
 def test_quarantine_limit(case, table, given, stops):
     assert bool(blocked(table, given, first=True)) is stops
@@ -35,7 +36,8 @@ def test_quarantine_limit(case, table, given, stops):
     ("VAL-46 20%", "EMPLOYMENT", 1000, 800, False), ("VAL-47", "EMPLOYMENT", 1000, 799, True),
     ("VAL-48 49건", "EMPLOYMENT", 200, 151, False), ("VAL-53 50건", "EMPLOYMENT", 200, 150, True),
     ("성적 499건", "GRADE", 1000, 501, False), ("성적 500건", "GRADE", 1000, 500, True),
-    ("기업 19건", "COMPANY", 90, 71, False), ("기업 20건", "COMPANY", 90, 70, True),
+    ("기업 20%", "COMPANY", 60, 48, False), ("기업 13건", "COMPANY", 60, 47, True), ("기업 9건", "COMPANY", 40, 31, False), ("기업 10건", "COMPANY", 40, 30, True),
+    ("실습 19건", "INTERNSHIP", 90, 71, False), ("실습 20건", "INTERNSHIP", 90, 70, True),
     ("학과 2건", "DEPT", 8, 6, False), ("학과 3건", "DEPT", 8, 5, True), ("늘어남", "EMPLOYMENT", 100, 900, False), ("모두 사라짐", "EMPLOYMENT", 720, 0, True)))
 def test_drop_limit(case, table, before, after, stops):
     given = counts(after, 0, before=before)

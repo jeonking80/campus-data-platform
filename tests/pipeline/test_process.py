@@ -1,12 +1,15 @@
 """정제 결과를 실행 기록에 연결하는 부분 (VAL-50, 51). 정제 작업은 정해 둔 건수를 돌려주는 대역을 쓴다."""
+import subprocess
+from contextlib import suppress
 from datetime import date
 
 import psycopg
 import pytest
 
 from harness import employment_csv, put_employment
+from pipeline import settings
 from pipeline.gate import RefineFailed
-from pipeline.process import Processor, results
+from pipeline.process import GlueEngine, Processor, results
 from pipeline.rules import ORDER
 from test_files import ROWS
 
@@ -101,7 +104,8 @@ def test_old_blocked_run_cannot_be_approved(linked, lms):
     assert linked.runner.run_day(DAY, recollect=["LMS"])["LMS"] == "ACCEPTED"
     with pytest.raises(ValueError, match="더 나중에"):
         linked.ops.approve(run["run_id"], "운영자", "확인함", linked.clock.now())
-    with linked.ops.lock(1, "LMS"), pytest.raises(ValueError, match="수집하고 있어"):
+    with linked.ops.lock(1, "LMS") as locked, pytest.raises(ValueError, match="수집하고 있어"):
+        assert locked
         linked.ops.approve(run["run_id"], "운영자", "확인함", linked.clock.now())
 
 
@@ -138,6 +142,46 @@ def test_manual_key_check(linked):
     linked.runner.run_day(NEXT, key_check=True)
     assert linked.last("LMS_ENROLL", NEXT)["key_check"] and linked.last("HAKSA_GRADE", NEXT)["key_check"] and not linked.last("LMS", NEXT)["key_check"]
     assert [q["key_check"] for q in linked.engine.requests if q["source"] == "LMS_ENROLL"] == [False, True]
+
+
+@pytest.mark.parametrize("error", (None, ValueError))
+def test_lock_is_free_as_soon_as_it_ends(linked, monkeypatch, error):
+    """서버가 끊긴 접속을 늦게 정리해도 바로 다시 잠글 수 있다"""
+    left = []
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg.Connection, "close", lambda con: left.append(con))        # 접속이 아직 남아 있는 상태
+        with suppress(ValueError), linked.ops.lock(1, "LMS") as locked:
+            assert locked
+            if error:
+                raise error
+    with linked.ops.lock(1, "LMS") as again:
+        assert left and again
+    for con in left:
+        con.close()
+
+
+def test_approved_by_someone_else_first(linked, lms, monkeypatch):
+    """두 사람이 동시에 승인하면 늦은 쪽에 '이미 승인됐다'는 뜻으로 알린다"""
+    run = block_course(linked, lms)
+    read, stale = linked.ops.get, iter([run])
+    linked.ops.approve(run["run_id"], "먼저", "확인함", linked.clock.now())
+    monkeypatch.setattr(linked.ops, "get", lambda run_id: next(stale, None) or read(run_id))
+    with pytest.raises(ValueError, match="중단된 실행만"):
+        linked.ops.approve(run["run_id"], "나중", "확인함", linked.clock.now())
+    assert linked.last("LMS")["approved_by"] == "먼저"
+
+
+def test_refine_error_log_is_private(monkeypatch, tmp_path):
+    (tmp_path / ".local").mkdir()
+    log = tmp_path / ".local" / "refine-error.log"
+    log.write_text("지난 오류")
+    log.chmod(0o644)
+    monkeypatch.setattr(settings, "ROOT", tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "2022010001 오류"))
+    with pytest.raises(RefineFailed) as error:
+        GlueEngine()([{}])
+    assert "2022010001" not in str(error.value)
+    assert log.read_text(encoding="utf-8") == "2022010001 오류" and log.stat().st_mode & 0o777 == 0o600
 
 
 def test_result_lines():

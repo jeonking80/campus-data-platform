@@ -71,7 +71,8 @@ class GlueEngine:
         if run.returncode:
             # Spark의 오류에는 원래 값이 들어 있을 수 있어 실행 기록이 아니라 이 PC의 파일에만 남긴다
             log = settings.ROOT / ".local" / "refine-error.log"
-            log.write_text(run.stdout + run.stderr, encoding="utf-8")
-            log.chmod(0o600)
+            log.unlink(missing_ok=True)     # 새로 만들어야 처음부터 본인만 읽을 수 있다
+            with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(run.stdout + run.stderr)
             raise RefineFailed("정제 작업이 실패함. 자세한 내용은 .local/refine-error.log")
         return results(run.stdout, len(requests))

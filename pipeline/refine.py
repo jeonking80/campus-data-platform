@@ -15,6 +15,8 @@ INPUT, REREAD, CARRIED = "INPUT", "REREAD", "CARRIED"       # 오늘 새로 읽�
 VALID, QUARANTINED = "VALID", "QUARANTINED"
 ALL = object()              # 오늘 읽은 행이 원천의 전부임
 EXCEL_ERRORS = ("#REF!", "#N/A", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!")
+# 앞뒤에서 지울 문자: 탭과 줄바꿈, 전각 공백을 포함한 유니코드 공백, 복사해 붙일 때 섞이는 폭 없는 문자
+BLANK = r"[\s\p{Z}\x{200B}\x{FEFF}]+"
 ERROR = "struct<reason:string,column:string>"
 
 
@@ -43,8 +45,8 @@ class Refinery:
 
     def raw(self, name):
         df = self.spark.read.parquet(self.lake("lake-raw", f"{folder(self.q['source'], self.univ, self.q)}/{name}.parquet"))
-        # CHAR 열은 오른쪽이 공백으로 채워져 있고 엑셀에는 앞뒤 공백이 섞인다. 공백뿐인 값은 빈 값이다
-        return df.select(*[F.col(c) if c == "_row_no" else F.nullif(F.trim(F.col(f"`{c}`")), F.lit("")).alias(c) for c in df.columns])
+        # CHAR 열은 오른쪽이 공백으로 채워져 있고 엑셀과 CSV에는 줄바꿈이나 탭이 섞인다. 공백뿐인 값은 빈 값이다. F.trim은 빈칸만 지운다
+        return df.select(*[F.col(c) if c == "_row_no" else F.nullif(F.regexp_replace(F.col(f"`{c}`"), rf"\A{BLANK}|{BLANK}\z", ""), F.lit("")).alias(c) for c in df.columns])
 
     # ── 실행 ───────────────────────────────────────────────
     def run(self):
@@ -95,7 +97,7 @@ class Refinery:
         if self.q["key_check"]:
             keys = self.raw(f"{name}_KEYS").select(F.col(f"`{rule.keys[0]}`").alias("key")).distinct()
             carried = carried.join(keys, F.col(key) == F.col("key"), "left_semi")
-            keys = keys.select(self.row_key(name, [self.canonical(self.kind(rule, rule.keys[0]), F.col("key"))]).alias("row_key"))
+            keys = keys.select(self.row_key(name, [self.canonical(self.kind(rule, rule.keys[0]), F.col("key"))]).alias("row_key")).distinct()
         return today.unionByName(carried.withColumn("origin", F.lit(CARRIED))), keys, read
 
     # ── 검사 ───────────────────────────────────────────────
@@ -116,10 +118,10 @@ class Refinery:
         return next(c for c in rule.columns if c.source == source).kind
 
     def canonical(self, kind, raw):
-        """비교와 키 계산에 쓰는 문자열. 형식에 맞지 않으면 NULL"""
-        if kind in ("student", "professor", "company"):
+        """비교와 키 계산에 쓰는 문자열. 형식에 맞지 않으면 NULL. Java의 $는 끝의 줄바꿈 앞에서도 맞으므로 \\z를 쓴다"""
+        if kind in self.config["formats"]:
             text = F.upper(raw)
-            return F.when(text.rlike(f"^(?:{self.config['formats'][kind]})$"), text)
+            return F.when(text.rlike(rf"\A(?:{self.config['formats'][kind]})\z"), text)
         if kind == "text":
             return raw
         if kind.startswith("code:"):
@@ -135,19 +137,19 @@ class Refinery:
         if kind in ("student", "professor"):
             digest = self.mac(F.concat_ws("|", F.lit(self.univ), self.canonical(kind, raw)))
             return F.when(self.canonical(kind, raw).isNotNull(), F.regexp_replace(digest, r"^(.{8})(.{4})(.{4})(.{4})(.{12}).*$", "$1-$2-$3-$4-$5"))
-        if kind in ("text", "company", "code:letter"):
+        if kind in ("text", "company", "internship", "code:letter"):
             return raw if kind == "code:letter" else self.canonical(kind, raw)
         if kind == "code:yn":
             return self.lookup(kind, raw) == "Y"
         if kind.startswith("code:"):
             return self.lookup(kind, raw)
         if kind == "int":
-            return F.when(raw.rlike(r"^-?\d{1,18}(\.0+)?$"), F.regexp_replace(raw, r"\.0+$", "").cast("bigint"))
+            return F.when(raw.rlike(r"\A-?\d{1,18}(\.0+)?\z"), F.regexp_replace(raw, r"\.0+$", "").cast("bigint"))
         if kind == "date":
-            return F.when(raw.rlike(r"^\d{4}-\d{2}-\d{2}([ T]00:00:00)?$"), F.substring(raw, 1, 10).cast("date"))
+            return F.when(raw.rlike(r"\A\d{4}-\d{2}-\d{2}([ T]00:00:00)?\z"), F.substring(raw, 1, 10).cast("date"))
         if kind == "timestamp":
-            return F.when(raw.rlike(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$"), raw.cast("timestamp"))
-        exact = F.when(raw.rlike(r"^-?\d{1,15}(\.\d+)?$"), raw.cast("decimal(38,12)"))
+            return F.when(raw.rlike(r"\A\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?\z"), raw.cast("timestamp"))
+        exact = F.when(raw.rlike(r"\A-?\d{1,15}(\.\d+)?\z"), raw.cast("decimal(38,12)"))
         # 엑셀의 계산값에는 62.300000000000004 같은 오차가 있다. 그보다 큰 차이는 자릿수가 틀린 값이다
         return F.when(F.abs(exact - exact.cast(kind)) < F.lit("0.000001").cast("decimal(38,12)"), exact.cast(kind))
 
@@ -219,19 +221,24 @@ class Refinery:
             rows = rows.join(F.broadcast(people), F.col("v.student_key") == F.col("_student"), "left")
             graduated = F.col("_status") == "GRADUATED"
             rows = self.add(rows, (graduated & ~F.col("_foreign") & (F.col("v.outcome_code") == "EXC_FOREIGN"), "FOREIGN_CONFLICT", "outcome_code"))
-            rows = rows.withColumn("warning", F.when(~graduated, "STUDENT_NOT_GRADUATED")).drop("_student", "_status", "_foreign")
+            rows = rows.withColumn("warning", F.when(~graduated & (F.size("errors") == 0), "STUDENT_NOT_GRADUATED")).drop("_student", "_status", "_foreign")
         return rows
 
     def students(self):
         return self.read("lake-refined", "student", self.q["parents"]["HAKSA"])
 
     def open_key(self, name, rule):
-        """격리 목록에 보여줄 원천의 키. 학번이 들어가는 키는 남기지 않고, 형식이 맞는 값만 쓴다"""
+        """격리 목록에 보여줄 원천의 키. 서비스 DB까지 가므로 학번이 들어가는 키는 남기지 않는다.
+        키 열 자체가 틀렸거나, 엑셀의 열이 밀려 학번이나 교번이 들어온 것으로 보이면 비운다. 행 번호가 있어 원본은 찾을 수 있다"""
         if name not in OPEN_KEYS:
             return F.lit(None).cast("string")
         columns = ("record_id",) if name == "EMPLOYMENT" else rule.keys
         parts = [self.canonical(self.kind(rule, c), F.col(f"r.`{c}`")) for c in columns]
-        return F.when(reduce(lambda a, b: a & b, [p.isNotNull() for p in parts]), F.concat_ws("|", *parts))
+        formats = self.config["formats"]
+        person = rf"(?i)(?<![0-9A-Z])(?:{formats['student']}|{formats['professor']})(?![0-9A-Z])"
+        wrong = F.exists("errors", lambda e: e["column"].isin(*columns) & e["reason"].isin("TYPE_INVALID", "RANGE_INVALID", "CODE_UNMAPPED"))
+        key = F.concat_ws("|", *parts)
+        return F.when(reduce(lambda a, b: a & b, [p.isNotNull() for p in parts]) & ~F.coalesce(wrong, F.lit(False)) & ~key.rlike(person), key)
 
     # ── 졸업자 판정 ─────────────────────────────────────────
     def graduate_outcome(self, valid, bad):
@@ -263,7 +270,8 @@ class Refinery:
                 "warnings": F.col("warning").isNotNull(), "valid_rows": good}
         sums = {n: rows_where(c) for n, c in sums.items()}
         if name == "STUDENT":
-            graduated = ~good & (F.col("v.status_code") == "GRADUATED")
+            # 똑같은 중복은 1행이 유효로 남으므로 빠진 졸업자가 아니다
+            graduated = ~good & (F.col("reason") != "DUPLICATE_EXACT") & (F.col("v.status_code") == "GRADUATED")
             sums["graduate_quarantined"] = F.countDistinct(F.when(graduated, F.coalesce("row_key", F.col("row_no").cast("string"))))
         result = rows.agg(*[c.alias(n) for n, c in sums.items()])
         if before is None:

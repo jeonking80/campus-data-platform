@@ -55,6 +55,7 @@ def main():
     for source, result in results.items():
         last = records.last(univ.id, source, args.day)
         print(f"{source:12} {result:12} {last and (last['blocked_reason'] or last['failure_detail']) or ''}  {last['run_id'] if last and result == 'BLOCKED' else ''}".rstrip())
+    # 산학협력이 거부돼도 게시는 막지 않지만(8장), 사람이 확인해야 하므로 종료 코드는 1이다
     return int(any(r not in ("ACCEPTED", "NO_NEW_FILE") for r in results.values()))
 
 

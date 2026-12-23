@@ -17,10 +17,12 @@ class Limit:
 
 
 PERSON, DETAIL, INDUSTRY, REFERENCE = Limit((5, 10), (20, 50)), Limit((5, 50), (20, 500)), Limit((5, 10), (20, 20)), Limit(None, (20, 3))
+# 기업은 60~90곳뿐이고 활동과 현장실습의 부모다. 기업 때문에 빠진 활동과 실습은 파생 격리라 비율에 들어가지 않으므로 여기서 더 일찍 멈춘다
+PARENT = Limit((5, 5), (20, 10))
 LIMITS = {
     "STUDENT": PERSON, "ADVISOR": PERSON, "EMPLOYMENT": PERSON,
     "GRADE": DETAIL, "LMS_ENROLLMENT": DETAIL, "PROGRAM_PARTICIPATION": DETAIL,
-    "COMPANY": INDUSTRY, "COMPANY_ACTIVITY": INDUSTRY, "INTERNSHIP": INDUSTRY,
+    "COMPANY": PARENT, "COMPANY_ACTIVITY": INDUSTRY, "INTERNSHIP": INDUSTRY,
     "DEPT": REFERENCE, "PROFESSOR": REFERENCE, "COURSE": REFERENCE, "LMS_COURSE": REFERENCE, "PROGRAM": REFERENCE, "KPI_TARGET": REFERENCE,
 }
 COUNTS = ("read", "loaded", "cause", "derived", "reread", "valid", "quarantined", "previous_valid", "previous_quarantined", "new_valid", "new_quarantined",

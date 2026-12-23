@@ -84,7 +84,8 @@ def timeline(base):
     lab.days.append(lab.run("HAKSA_GRADE", day=DAYS[1], GRADE=[stays, wrong, grade(3, NO, SCORE="91", UPD_DT="2026-12-22 09:00:00")]))
     # 셋째 날: 전체 키 대조. 5와 6은 삭제됐고, 8은 자정 뒤에 수정됐으며, 9는 자정 뒤에 새로 입력됐다
     after = ("2026-12-24 01:00:00",)
-    listed = {"GRADE": [(str(n), "2026-12-01 10:00:00") for n in (1, 2, 3, 4, 7)] + [("8", *after), ("9", *after)]}
+    listed = {"GRADE": [(str(n), "2026-12-01 10:00:00") for n in (1, 2, 3, 4, 7)] + [("8", *after), ("9", *after)]
+              + [("1.0", "2026-12-01 10:00:00")]}      # 표기만 다른 같은 키가 있어도 한 번만 센다
     lab.days.append(lab.run("HAKSA_GRADE", day=DAYS[2], GRADE=[stays, wrong], key_check=True, keys=listed))
     return lab
 

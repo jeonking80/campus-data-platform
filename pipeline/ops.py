@@ -38,7 +38,12 @@ class Ops:
             # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
             con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
                            where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
-            yield True
+            try:
+                yield True
+            finally:
+                # 서버가 끊긴 접속을 정리하는 시점은 정해져 있지 않으므로, 바로 다시 잠글 수 있게 직접 푼다
+                if not con.closed:
+                    con.execute("select pg_advisory_unlock(%s, %s)", (LOCK_CLASS, number))
 
     def start(self, university_id, source, as_of, now, range_from, key_check):
         run_id = f"{now:%Y%m%dT%H%M%S}-{secrets.token_hex(4)}"
@@ -76,6 +81,8 @@ class Ops:
         with self.lock(run["university_id"], run["source"]) as locked:
             if not locked:
                 raise ValueError("이 원천을 수집하고 있어 승인할 수 없습니다")
+            if self.get(run_id)["status"] != "BLOCKED":     # 잠그는 사이에 다른 사람이 승인함
+                raise ValueError("중단된 실행만 승인할 수 있습니다")
             # 다시 수집했거나 다음 기준일로 넘어갔다면 옛 결과를 되살리지 않는다
             if self._one("""update pipeline_run r set status = 'ACCEPTED', approved_by = %s, approved_reason = %s, approved_at = %s
                             where run_id = %s and status = 'BLOCKED' and not exists (
