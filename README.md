@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 실행 환경과 저장소 연동까지 확인했고, 데이터 생성과 수집은 아직 없습니다.
+현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 실행 환경과 저장소 연동을 확인했고 가상 데이터를 생성할 수 있습니다. 수집과 정제는 아직 없습니다.
 
 ## 문서
 
@@ -52,6 +52,29 @@ uv run pytest tests/local
 docker compose down
 ```
 
+### 가상 데이터 만들기
+
+Docker 없이 실행할 수 있습니다. 두 대학의 원천 데이터를 `data/`에 약 10초 만에 만듭니다(약 50MB, 저장소에는 올라가지 않음). 난수 시드가 고정되어 있어 누가 실행해도 같은 파일이 나옵니다.
+
+```bash
+uv run python -m generator
+```
+
+| 폴더 | 내용 |
+|---|---|
+| `CLEAN` | 오류가 없는 기본 데이터 |
+| `S1` | 시나리오 1의 오류 5건을 넣은 데이터 |
+| `ERR` | 오류 21종을 대학마다 1건씩 넣은 데이터 |
+| `DAYS` | 7일 동안의 변경 이력 |
+
+폴더마다 있는 `expected.json`은 시험의 정답입니다. 파이프라인은 읽지 않습니다. 생성 결과는 다음 명령으로 시험합니다.
+
+```bash
+uv run pytest tests/unit
+```
+
+### 비밀번호 다시 만들기
+
 비밀번호를 새로 만들려면 `docker compose down -v`로 **데이터까지 모두 지운 뒤** `.env`와 `.local/`을 지우고 1번부터 다시 합니다.
 
 ### 서비스 DB 구조와 지표 산식 시험
@@ -59,7 +82,7 @@ docker compose down
 위 과정과 관계없이 따로 실행할 수 있습니다.
 
 ```bash
-docker run --rm --network none -v "$PWD/docs/design:/design:ro" -e PG_BIN=/usr/lib/postgresql/17/bin postgres:17.12 bash /design/run_test.sh
+docker run --rm --network none -v "$PWD/docs/design:/design:ro" -e PG_BIN=/usr/lib/postgresql/17/bin postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 bash /design/run_test.sh
 ```
 
 ```bash

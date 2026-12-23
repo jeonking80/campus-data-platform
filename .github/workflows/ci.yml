@@ -20,6 +20,21 @@ jobs:
       - run: python3 docs/design/check_test_list.py
       - run: python3 docs/design/metric_check.py
 
+  unit:
+    name: 가상 데이터 생성기 시험 (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.11.32"}
+      - run: uv run --locked --python ${{ matrix.python }} pytest tests/unit
+
   service-db:
     name: 서비스 DB 구조 시험 (PostgreSQL ${{ matrix.version }})
     runs-on: ubuntu-24.04

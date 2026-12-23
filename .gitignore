@@ -4,3 +4,5 @@
 .venv/
 __pycache__/
 .pytest_cache/
+# 생성기가 만드는 가상 데이터
+/data/

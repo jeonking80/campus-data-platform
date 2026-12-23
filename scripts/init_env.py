@@ -29,7 +29,7 @@ def main():
         access, secret = secrets.token_hex(10), secrets.token_hex(20)
         env[f"S3_{name}_ACCESS_KEY"], env[f"S3_{name}_SECRET_KEY"] = access, secret
         identities.append({"name": name.lower(), "credentials": [{"accessKey": access, "secretKey": secret}], "actions": actions})
-    s3_file.parent.mkdir(exist_ok=True)
+    s3_file.parent.mkdir(mode=0o700, exist_ok=True)
     s3_file.parent.chmod(0o700)
     write(s3_file, json.dumps({"identities": identities}, indent=2), 0o644)  # 저장소 컨테이너의 일반 사용자가 읽는다
     write(env_file, "".join(f"{k}={v}\n" for k, v in env.items()), 0o600)

@@ -3,7 +3,14 @@ name = "campus-data-platform"
 version = "0.1.0"
 description = "대학 성과 데이터 통합·분석 플랫폼"
 requires-python = ">=3.11"
-dependencies = ["boto3", "duckdb", "oracledb", "psycopg[binary]", "pyarrow"]
+dependencies = [
+    "boto3",
+    "duckdb",
+    "openpyxl>=3.1.5",
+    "oracledb",
+    "psycopg[binary]",
+    "pyarrow",
+]
 
 [dependency-groups]
 dev = ["pytest"]
