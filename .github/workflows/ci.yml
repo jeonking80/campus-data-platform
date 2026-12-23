@@ -33,7 +33,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {version: "0.11.32"}
-      - run: uv run --locked --python ${{ matrix.python }} pytest tests/unit
+      - run: uv run --locked --no-group spark --python ${{ matrix.python }} pytest tests/unit
 
   collector:
     name: 수집기 시험 (순서, 재시도, 증분)
@@ -50,8 +50,20 @@ jobs:
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {version: "0.11.32"}
-      - run: uv run --locked pytest tests/pipeline
+      - run: uv run --locked --no-group spark pytest tests/pipeline
         env: {TEST_PG_PASSWORD: ci-only}
+
+  refine:
+    name: 검증·격리 시험 (PySpark)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.11.32"}
+      # Glue 5.0 이미지와 같은 Java 17, Python 3.11
+      - run: JAVA_HOME="$JAVA_HOME_17_X64" uv run --locked --python 3.11 pytest tests/refine -n 2 --dist loadfile
 
   service-db:
     name: 서비스 DB 구조 시험 (PostgreSQL ${{ matrix.version }})

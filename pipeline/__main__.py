@@ -1,0 +1,62 @@
+"""수집, 검증, 정제를 실행한다.
+  uv run python -m pipeline run --univ GAON --day 2026-12-23
+  uv run python -m pipeline approve 20261224T050000-1a2b3c4d --by 운영자 --reason "학과 통합으로 줄어든 것을 확인함"
+"""
+import argparse
+import logging
+from datetime import date, datetime
+
+import boto3
+import pyarrow.fs
+from botocore.config import Config
+
+from . import ops, settings
+from .process import GlueEngine, Processor
+from .runner import DEPENDS, Runner
+from .sources import KST, Oracle, Postgres
+
+
+def build(env, univ, inbox=settings.ROOT / ".local" / "inbox"):
+    endpoint = f"127.0.0.1:{env.get('S3_PORT', '8333')}"
+    raw = boto3.client("s3", endpoint_url=f"http://{endpoint}", region_name="us-east-1", aws_access_key_id=env["S3_COLLECTOR_ACCESS_KEY"],
+                       aws_secret_access_key=env["S3_COLLECTOR_SECRET_KEY"], config=Config(s3={"addressing_style": "path"}))
+    # 수집기의 키로는 정제한 결과를 읽을 수 없어 어제 상태는 정제 작업의 키로 읽는다
+    refined = pyarrow.fs.S3FileSystem(access_key=env["S3_REFINER_ACCESS_KEY"], secret_key=env["S3_REFINER_SECRET_KEY"], endpoint_override=endpoint,
+                                      scheme="http", region="us-east-1")
+    records = ops.Ops(ops.login(env))
+    processor = Processor(univ, records, GlueEngine(), refined)
+    haksa = Oracle(user=f"{univ.code}_READER", password=env["ORACLE_READER_PASSWORD"], dsn=settings.oracle_dsn(env), schema=univ.haksa_schema)
+    lms = Postgres(settings.postgres(env, "LMS_PORT", 5433, dbname="lms", user=f"{univ.code}_READER".lower(), password=env["LMS_READER_PASSWORD"]), univ.lms_schema)
+    return Runner(univ, records, raw, haksa, lms, inbox, processor, processor.known)
+
+
+def main():
+    univs = settings.universities()
+    parser = argparse.ArgumentParser(prog="python -m pipeline")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="하루치를 수집하고 정제한다")
+    run.add_argument("--univ", choices=univs, required=True)
+    run.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
+    run.add_argument("--recollect", nargs="+", choices=DEPENDS, default=(), help="승인됐어도 다시 수집할 원천")
+    run.add_argument("--key-check", action="store_true", help="요일과 관계없이 전체 키 대조를 한다")
+    approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
+    approve.add_argument("run_id")
+    approve.add_argument("--by", required=True)
+    approve.add_argument("--reason", required=True)
+    args, env = parser.parse_args(), settings.load_env()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    records = ops.Ops(ops.login(env))
+    if args.command == "approve":
+        records.approve(args.run_id, args.by, args.reason, datetime.now(KST))
+        print("승인했습니다. run을 다시 실행하면 뒤 원천을 이어서 처리합니다.")
+        return 0
+    univ = univs[args.univ]
+    results = build(env, univ).run_day(args.day, args.recollect, args.key_check)
+    for source, result in results.items():
+        last = records.last(univ.id, source, args.day)
+        print(f"{source:12} {result:12} {last and (last['blocked_reason'] or last['failure_detail']) or ''}  {last['run_id'] if last and result == 'BLOCKED' else ''}".rstrip())
+    return int(any(r not in ("ACCEPTED", "NO_NEW_FILE") for r in results.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

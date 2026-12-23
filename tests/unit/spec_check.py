@@ -21,7 +21,7 @@ KEYS = {"DEPT": ["DEPT_CD"], "PROFESSOR": ["PROF_NO"], "STUDENT": ["STDNT_NO"], 
         "GRADE": ["GRADE_ID"], "LMS_COURSE": ["course_id"], "LMS_ENROLLMENT": ["enrollment_id"], "PROGRAM": ["program_id"],
         "PROGRAM_PARTICIPATION": ["participation_id"], "EMPLOYMENT": ["student_no", "survey_year"], "COMPANY": ["기업번호"],
         "COMPANY_ACTIVITY": ["기업번호", "활동일", "활동유형"], "INTERNSHIP": ["실습번호"], "KPI_TARGET": ["연도", "지표코드"]}
-OPTIONAL = {"company_name", "work_sido", "employed_on", "END_DT", "GRAD_DT", "completed_at", "협약종료일", "시도", "내용", "기준값", "기준연도", "목표값"}
+OPTIONAL = {"TEL_NO", "EMAIL", "GRADE_YR", "ENTR_QUOTA", "company_name", "work_sido", "employed_on", "END_DT", "GRAD_DT", "completed_at", "협약종료일", "시도", "내용", "기준값", "기준연도", "목표값"}
 DATES = {"GRAD_DT", "START_DT", "END_DT", "UPD_DT", "enrolled_on", "completed_at", "updated_at", "employed_on", "협약시작일", "협약종료일", "활동일", "시작일", "종료일"}
 NUMBERS = {"ENTR_QUOTA", "GRADE_YR", "ENTR_YR", "CREDIT", "YR", "SCORE", "progress_pct", "year", "survey_year", "연도", "산식버전", "목표값", "기준연도", "기준값"}
 STUDENT = {"ADVISOR": "STDNT_NO", "GRADE": "STDNT_NO", "LMS_ENROLLMENT": "student_no", "PROGRAM_PARTICIPATION": "student_no",
@@ -145,10 +145,10 @@ def quarantine(univ, tables):
                     bad[table][n] = "YEAR_MISMATCH"
             if table == "EMPLOYMENT":
                 person = people[r["student_no"]]
-                if outcome[r["outcome_code"]] == "EXC_FOREIGN" and person["FRGN_YN"] == "N":
-                    bad[table][n] = "FOREIGN_CONFLICT"
-                elif status[person["STATUS_CD"]] != "GRADUATED":
+                if status[person["STATUS_CD"]] != "GRADUATED":
                     warnings.append(n)
+                elif outcome[r["outcome_code"]] == "EXC_FOREIGN" and person["FRGN_YN"] == "N":
+                    bad[table][n] = "FOREIGN_CONFLICT"
     return bad, warnings
 
 
@@ -196,7 +196,7 @@ def graduate_quarantined(univ, tables, bad):
 
 
 def broken_references(tables):
-    """학과, 교수, 교과목, 과정, 프로그램을 잘못 가리키는 값. 이 오류의 격리 사유는 설계서에 아직 없다"""
+    """학과, 교수, 교과목, 과정, 프로그램을 잘못 가리키는 값. 생성한 데이터에는 이런 오류를 넣지 않는다"""
     links = (("STUDENT", "DEPT_CD", "DEPT", "DEPT_CD"), ("PROFESSOR", "DEPT_CD", "DEPT", "DEPT_CD"), ("ADVISOR", "PROF_NO", "PROFESSOR", "PROF_NO"),
              ("GRADE", "COURSE_CD", "COURSE", "COURSE_CD"), ("LMS_ENROLLMENT", "course_id", "LMS_COURSE", "course_id"),
              ("PROGRAM_PARTICIPATION", "program_id", "PROGRAM", "program_id"))

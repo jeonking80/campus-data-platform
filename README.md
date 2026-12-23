@@ -87,7 +87,35 @@ uv run python -m generator.load --set CLEAN
 uv run pytest tests/pipeline
 ```
 
-Oracle과 저장소까지 쓰는 전체 흐름은 `tests/local`에 있습니다. 시험은 `TEST_`로 시작하는 스키마를 따로 만들어 쓰고 지우므로 위에서 넣은 데이터는 그대로입니다. 수집만 따로 실행하는 명령은 검증·정제를 만들 때 함께 추가합니다.
+Oracle과 저장소까지 쓰는 전체 흐름은 `tests/local`에 있습니다. 시험은 `TEST_`로 시작하는 스키마를 따로 만들어 쓰고 지우므로 위에서 넣은 데이터는 그대로입니다.
+
+### 하루치 수집하고 정제하기
+
+원천에 `DAYS` 세트를 넣고 운영 DB를 준비한 뒤 실행합니다. 원천 6개마다 Glue 작업을 하나씩 띄우므로 대학 하나에 약 3~4분이 걸립니다.
+
+```bash
+uv run python -m generator.load --set DAYS --day 2026-12-19
+```
+
+```bash
+uv run python -m pipeline.ops
+```
+
+```bash
+uv run python -m pipeline run --univ GAON --day 2026-12-19
+```
+
+결과는 원천마다 `ACCEPTED`(승인), `BLOCKED`(기준을 넘어 중단), `FAILED`(실패)로 나옵니다. 중단된 실행은 내용을 확인한 뒤 화면에 나온 실행 번호로 승인하고 `run`을 다시 실행합니다.
+
+```bash
+uv run python -m pipeline approve 실행번호 --by 이름 --reason "확인한 내용"
+```
+
+검증 규칙은 작은 표본으로 시험합니다. Java 17이 필요하고 Docker는 필요 없습니다. 전체 데이터는 `tests/local`에서 Glue 이미지로 확인합니다.
+
+```bash
+uv run pytest tests/refine -n 2 --dist loadfile
+```
 
 ### 비밀번호 다시 만들기
 

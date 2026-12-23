@@ -1,4 +1,4 @@
-"""원천을 순서대로 수집하고 실행 기록을 남긴다. 검증과 정제는 process로 받아 실행하며 다음 작업에서 만든다."""
+"""원천을 순서대로 수집하고 실행 기록을 남긴다. 검증과 정제는 process로 받아 실행한다(process.py)."""
 import logging
 import time
 import traceback
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .gate import Mismatch, RefineFailed
 from .raw import ROW_NO, RawRun
 from .sources import (INCREMENTAL, KST, SOURCES, SourceRejected, SourceUnavailable, Window, error_number, midnight_after, parse_employment, parse_industry,
                       read_database, receive)
@@ -43,9 +44,10 @@ class Runner:
         self.process, self.known, self.clock = process, known, clock or Clock()
 
     # ── 대학 하나의 하루 ───────────────────────────────────
-    def run_day(self, as_of, recollect=()):
+    def run_day(self, as_of, recollect=(), key_check=False):
         """{원천: 결과}. 이미 승인된 원천은 건너뛰므로, 실패를 고친 뒤 다시 부르면 남은 원천만 실행한다.
-        recollect에 적은 원천은 승인됐어도 다시 수집한다. 앞 원천이 새로 실행됐으면 뒤 원천도 다시 실행한다"""
+        recollect에 적은 원천은 승인됐어도 다시 수집한다. 앞 원천이 새로 실행됐으면 뒤 원천도 다시 실행한다.
+        key_check이면 요일과 관계없이 전체 키 대조를 한다"""
         if isinstance(recollect, str) or not set(recollect) <= set(DEPENDS):
             raise ValueError(f"recollect에는 원천 이름의 목록을 넣어야 합니다: {', '.join(DEPENDS)}")
         self._check_date(as_of)
@@ -60,7 +62,7 @@ class Runner:
             if last and last["status"] in ("ACCEPTED", "BLOCKED") and not stale and source not in recollect:
                 results[source] = last["status"]        # 중단된 실행은 운영자가 승인하거나 다시 수집하라고 해야 한다
             else:
-                results[source] = self.run_source(source, as_of)
+                results[source] = self.run_source(source, as_of, key_check)
         return results
 
     def _check_date(self, as_of):
@@ -68,7 +70,7 @@ class Runner:
             raise ValueError("기준일이 아직 끝나지 않아 수집할 수 없습니다")
 
     # ── 원천 하나 ─────────────────────────────────────────
-    def run_source(self, source, as_of):
+    def run_source(self, source, as_of, key_check=False):
         self._check_date(as_of)
         with self.ops.lock(self.univ.id, source) as locked:
             if not locked:
@@ -80,7 +82,7 @@ class Runner:
             if source == "INDUSTRY" and not self._new_industry_file(previous):
                 return NO_NEW_FILE
             window = Window.of(as_of, previous and previous["as_of"]) if source in INCREMENTAL else None
-            key_check = bool(previous) and source in INCREMENTAL and self._key_check_due(source, as_of)
+            key_check = bool(previous) and source in INCREMENTAL and (key_check or self._key_check_due(source, as_of))
             run_id = self.ops.start(self.univ.id, source, as_of, self.clock.now(), window and window.start, key_check)
             try:
                 known = self.known(source, previous["as_of"]) if key_check else None
@@ -95,6 +97,10 @@ class Runner:
                 return self._fail(run_id, "SOURCE_UNAVAILABLE", str(e))
             except SourceRejected as e:
                 return self._fail(run_id, "FILE_REJECTED", str(e))
+            except Mismatch as e:
+                return self._fail(run_id, "MISMATCH", str(e))
+            except RefineFailed as e:
+                return self._fail(run_id, "ERROR", str(e))
             except Exception as e:
                 # 예외의 문구에는 학번 같은 원래 값이 들어 있을 수 있어 종류, 오류 번호, 위치만 남긴다
                 where = traceback.extract_tb(e.__traceback__)[-1]

@@ -63,6 +63,7 @@ services:
       AWS_ACCESS_KEY_ID: ${S3_REFINER_ACCESS_KEY:?scripts/init_env.py를 먼저 실행하세요}
       AWS_SECRET_ACCESS_KEY: ${S3_REFINER_SECRET_KEY:?scripts/init_env.py를 먼저 실행하세요}
       S3_ENDPOINT: http://storage:8333
+      STUDENT_KEY_SECRET: ${STUDENT_KEY_SECRET:?scripts/init_env.py를 먼저 실행하세요}      # 가명 키를 만드는 비밀키
     volumes:                     # .env와 .local/이 들어가지 않도록 필요한 폴더만 연결한다
       - ./scripts:/work/scripts:ro
       - ./pipeline:/work/pipeline:ro

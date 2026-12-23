@@ -1,4 +1,43 @@
-# 가온대학교. 코드 매핑과 학번 형식은 검증 단계를 만들 때 추가한다
+# 가온대학교.
 id = 1
 code = "GAON"
 employment_encoding = "utf-8"
+sido = "KR-26"
+
+# 키의 형식. 맞지 않으면 어느 학생인지 알 수 없는 행으로 본다
+[formats]
+student = '\d{10}'
+professor = 'P\d{5}'
+
+# 원천 코드 = 표준 코드 (데이터 설계서 4장)
+[codes.status]
+"10" = "ENROLLED"
+"20" = "ON_LEAVE"
+"30" = "COMPLETED"
+"40" = "GRADUATED"
+"90" = "WITHDRAWN"
+
+[codes.outcome]
+E01 = "EMP_HEALTH_INS"
+E02 = "EMP_OVERSEAS"
+E03 = "EMP_AGRICULTURE"
+E04 = "EMP_ARTIST"
+E05 = "EMP_FOUNDER"
+E06 = "EMP_FREELANCER"
+X01 = "EXC_FURTHER_STUDY"
+X02 = "EXC_MILITARY"
+X03 = "EXC_UNABLE"
+X04 = "EXC_FOREIGN"
+X05 = "EXC_APPROVED"
+N01 = "NOT_EMPLOYED"
+U01 = "UNKNOWN"
+
+[codes.activity]        # LMS와 비교과
+P = "IN_PROGRESS"
+C = "COMPLETED"
+D = "DROPPED"
+
+[codes.internship]
+"진행" = "IN_PROGRESS"
+"수료" = "COMPLETED"
+"중도포기" = "DROPPED"

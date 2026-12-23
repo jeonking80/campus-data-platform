@@ -8,6 +8,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from . import settings
+from .gate import COUNTS
 from .sources import SOURCES
 
 NAME = "pipeline_ops"
@@ -53,6 +54,34 @@ class Ops:
 
     def get(self, run_id):
         return self._one("select * from pipeline_run where run_id = %s", (run_id,))
+
+    def save_counts(self, run_id, tables):
+        names = ("run_id", "table_name", *COUNTS)
+        query = sql.SQL("insert into pipeline_table_count ({}) values ({})").format(
+            sql.SQL(", ").join(map(sql.Identifier, names)), sql.SQL(", ").join(sql.Placeholder() * len(names)))
+        with self._connect() as con, con.transaction(), con.cursor() as cur:
+            cur.executemany(query, [(run_id, table, *(c[n] for n in COUNTS)) for table, c in tables.items()])
+
+    def counts(self, run_id):
+        with self._connect() as con:
+            return {r["table_name"]: r for r in con.execute("select * from pipeline_table_count where run_id = %s", (run_id,))}
+
+    def approve(self, run_id, by, reason, now):
+        """기준을 넘어 중단된 실행을 운영자가 승인한다. 대조가 맞지 않은 실행은 FAILED이므로 승인할 수 없다"""
+        if not (by or "").strip() or not (reason or "").strip():
+            raise ValueError("승인하는 사람과 사유를 적어야 합니다")
+        run = self.get(run_id)
+        if run is None or run["status"] != "BLOCKED":
+            raise ValueError("중단된 실행만 승인할 수 있습니다")
+        with self.lock(run["university_id"], run["source"]) as locked:
+            if not locked:
+                raise ValueError("이 원천을 수집하고 있어 승인할 수 없습니다")
+            # 다시 수집했거나 다음 기준일로 넘어갔다면 옛 결과를 되살리지 않는다
+            if self._one("""update pipeline_run r set status = 'ACCEPTED', approved_by = %s, approved_reason = %s, approved_at = %s
+                            where run_id = %s and status = 'BLOCKED' and not exists (
+                              select 1 from pipeline_run n where n.university_id = r.university_id and n.source = r.source and n.seq > r.seq)
+                            returning run_id""", (by.strip(), reason.strip(), now, run_id)) is None:
+                raise ValueError("더 나중에 실행한 결과가 있어 승인할 수 없습니다")
 
     def last(self, university_id, source, as_of):
         """그 기준일의 마지막 실행"""

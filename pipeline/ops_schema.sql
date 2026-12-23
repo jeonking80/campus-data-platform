@@ -23,4 +23,33 @@ create table if not exists pipeline_run (
 alter table pipeline_run add column if not exists seq bigint generated always as identity;
 -- 실행 중인 것은 대학과 원천마다 하나뿐이다
 create unique index if not exists pipeline_run_running on pipeline_run (university_id, source) where status = 'RUNNING';
+-- 검증 결과. 처음 만든 표에도 더할 수 있게 따로 적는다
+alter table pipeline_run add column if not exists previous_run_id text references pipeline_run;   -- 비교한 직전 승인 실행. 최초 실행은 비어 있다
+alter table pipeline_run add column if not exists graduate_quarantined int;                       -- 졸업 상태인데 격리된 학생. HAKSA만
+alter table pipeline_run add column if not exists blocked_reason text;
+alter table pipeline_run add column if not exists approved_by text;                               -- 중단된 실행을 승인한 운영자
+alter table pipeline_run add column if not exists approved_reason text;
+alter table pipeline_run add column if not exists approved_at timestamptz;
+alter table pipeline_run drop constraint if exists pipeline_run_failure_check;
+alter table pipeline_run add constraint pipeline_run_failure_check check (failure in ('SOURCE_UNAVAILABLE','FILE_REJECTED','ERROR','INTERRUPTED','MISMATCH'));
+alter table pipeline_run drop constraint if exists pipeline_run_approval_check;
+alter table pipeline_run add constraint pipeline_run_approval_check check (
+  (approved_by is null and approved_reason is null and approved_at is null)
+  or (status = 'ACCEPTED' and blocked_reason is not null and btrim(approved_by) <> '' and btrim(approved_reason) <> '' and approved_at is not null
+      and approved_by is not null and approved_reason is not null));
+alter table pipeline_run drop constraint if exists pipeline_run_blocked_check;
+alter table pipeline_run add constraint pipeline_run_blocked_check check (status <> 'ACCEPTED' or blocked_reason is null or approved_by is not null);
 create index if not exists pipeline_run_accepted_seq on pipeline_run (university_id, source, as_of desc, seq desc) where status = 'ACCEPTED';
+-- 표마다 센 건수. 대조가 맞지 않는 결과는 저장할 수 없다. 수집은 행으로, 나머지는 업무 키로 센다
+create table if not exists pipeline_table_count (
+  run_id text not null references pipeline_run on delete cascade,
+  table_name text not null,
+  read int not null, loaded int not null, cause int not null, derived int not null, reread int not null,
+  valid int not null, quarantined int not null, previous_valid int not null, previous_quarantined int not null,
+  new_valid int not null, new_quarantined int not null, deleted_valid int not null, deleted_quarantined int not null,
+  valid_to_quarantined int not null, quarantined_to_valid int not null, warnings int not null,
+  primary key (run_id, table_name),
+  check (read = loaded + cause + derived + reread),
+  check (valid = previous_valid + new_valid - deleted_valid - valid_to_quarantined + quarantined_to_valid),
+  check (quarantined = previous_quarantined + new_quarantined + valid_to_quarantined - quarantined_to_valid - deleted_quarantined)
+);

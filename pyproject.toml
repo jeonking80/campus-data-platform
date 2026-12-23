@@ -14,11 +14,14 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest"]
+# 정제 규칙의 시험용. Glue 5.0 이미지와 같은 Spark 버전이고 Java 17이 필요하다
+spark = ["pyspark==3.5.4", "pytest-xdist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "tests/unit"]
+pythonpath = [".", "tests/unit", "tests/refine"]
 markers = ["local: 로컬 Docker가 필요한 시험"]
 
 [tool.uv]
 package = false
+default-groups = ["dev", "spark"]

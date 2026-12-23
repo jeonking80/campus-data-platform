@@ -2,3 +2,40 @@
 id = 2
 code = "NURI"
 employment_encoding = "cp949"
+sido = "KR-48"
+
+[formats]
+student = 'N\d{2}-\d{5}'
+professor = 'P\d{5}'
+
+[codes.status]
+ENR = "ENROLLED"
+LOA = "ON_LEAVE"
+CMP = "COMPLETED"
+GRD = "GRADUATED"
+WTH = "WITHDRAWN"
+
+[codes.outcome]
+EMP-HI = "EMP_HEALTH_INS"
+EMP-OV = "EMP_OVERSEAS"
+EMP-AG = "EMP_AGRICULTURE"
+EMP-AR = "EMP_ARTIST"
+EMP-FD = "EMP_FOUNDER"
+EMP-FR = "EMP_FREELANCER"
+EXC-GS = "EXC_FURTHER_STUDY"
+EXC-ML = "EXC_MILITARY"
+EXC-UN = "EXC_UNABLE"
+EXC-FS = "EXC_FOREIGN"
+EXC-AP = "EXC_APPROVED"
+NOT-EM = "NOT_EMPLOYED"
+UNK = "UNKNOWN"
+
+[codes.activity]
+ING = "IN_PROGRESS"
+DONE = "COMPLETED"
+DROP = "DROPPED"
+
+[codes.internship]
+"실습중" = "IN_PROGRESS"
+"이수" = "COMPLETED"
+"포기" = "DROPPED"

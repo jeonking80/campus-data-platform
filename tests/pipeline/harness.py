@@ -53,7 +53,7 @@ def pg():
 def lms(pg):
     """LMS 원천. 시험마다 비운다"""
     with psycopg.connect(**pg["owner"], autocommit=True, options="-c timezone=Asia/Seoul") as con:
-        con.execute("truncate gaon.course, gaon.program, gaon.enrollment, gaon.program_participation, pipeline_run")
+        con.execute("truncate gaon.course, gaon.program, gaon.enrollment, gaon.program_participation, pipeline_run cascade")
         yield con
 
 

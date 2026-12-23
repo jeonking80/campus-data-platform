@@ -93,4 +93,4 @@ def test_glue_container_has_no_secrets():
     assert run.returncode == 0, run.stderr[-1500:]
     names = set(run.stdout.split())
     assert {"scripts", "pipeline", "tests", "AWS_ACCESS_KEY_ID"} <= names      # 명령이 실제로 실행됐는지
-    assert not names & {".env", ".local", "compose.yaml", *ENV}
+    assert not names & ({".env", ".local", "compose.yaml", *ENV} - {"STUDENT_KEY_SECRET"})        # 가명 키는 정제 작업이 만든다
