@@ -1,5 +1,5 @@
 -- 서비스 DB 구조 초안 (설계 검증용). 설명은 ../01_data-design.md
--- 실행 계정: migrator. 역할 3개는 미리 SQL CREATE ROLE로 만든다(run_test.sh 참고).
+-- 실행 계정: migrator. publisher와 app_user는 service_roles.sql로 먼저 만든다.
 -- 1단계에서 정식 마이그레이션 파일로 옮긴다.
 \set ON_ERROR_STOP on
 
@@ -33,7 +33,9 @@ create table svc.sso_config (
   issuer        text primary key,
   university_id int references svc.university,      -- NULL: 플랫폼 소속
   client_id     text not null,
-  unique (issuer, university_id)
+  is_platform   boolean generated always as (university_id is null) stored,
+  unique (issuer, university_id),
+  unique (issuer, is_platform)
 );
 create table svc.user_account (
   user_id       int generated always as identity primary key,
@@ -43,8 +45,11 @@ create table svc.user_account (
   role          text not null,
   person_key    uuid,                               -- 학생 또는 교수의 가명 키
   is_active     boolean not null default true,
+  is_platform   boolean generated always as (university_id is null) stored,
   unique (issuer, subject),
   foreign key (issuer, university_id) references svc.sso_config (issuer, university_id),
+  -- 위 외래키는 university_id가 NULL이면 검사하지 않으므로, 플랫폼 계정과 대학 발급자의 조합을 따로 막는다.
+  foreign key (issuer, is_platform) references svc.sso_config (issuer, is_platform),
   check (role in ('STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF','UNIV_ADMIN','PLATFORM_ADMIN','DATA_OPERATOR')),
   check ((role in ('PLATFORM_ADMIN','DATA_OPERATOR')) = (university_id is null)),
   check ((role in ('STUDENT','PROFESSOR')) = (person_key is not null))
@@ -160,15 +165,20 @@ create table svc.release (
   university_id int not null references svc.university,
   as_of_date    date not null,
   published_at  timestamptz not null default now(),
-  unique (university_id, as_of_date),
+  -- 같은 기준일을 다시 게시할 때 새 행을 넣고 옛 행을 지울 수 있도록 커밋 시점에 검사한다.
+  unique (university_id, as_of_date) deferrable initially deferred,
   unique (release_id, university_id)
 );
 create table svc.published_university (
   university_id       int primary key references svc.university,
-  release_id          text references svc.release,     -- 현재 화면에 보이는 게시. NULL: 아직 없음
+  release_id          text,                            -- 현재 화면에 보이는 게시. NULL: 아직 없음
   last_attempt_as_of  date not null,
   last_attempt_status text not null check (last_attempt_status in ('SUCCEEDED','FAILED')),
-  last_attempt_at     timestamptz not null default now()
+  last_attempt_at     timestamptz not null default now(),
+  last_failed_sources text[] not null default '{}',    -- 모든 역할의 화면에 표시할 실패 원천
+  foreign key (release_id, university_id) references svc.release (release_id, university_id),
+  check ((last_attempt_status = 'FAILED') = (cardinality(last_failed_sources) > 0)),
+  check (last_failed_sources <@ array['HAKSA','HAKSA_GRADE','LMS','LMS_ENROLL','EMPLOYMENT','INDUSTRY','PUBLISH'])
 );
 create table svc.metric_value (
   release_id text not null, university_id int not null,
@@ -187,12 +197,17 @@ create table svc.pipeline_run (
   run_id text primary key, university_id int not null references svc.university, source_code text not null, as_of_date date not null,
   status text not null, read_count int, valid_count int, quarantined_count int, reread_count int,
   started_at timestamptz not null, ended_at timestamptz, error_code text,
+  unique (run_id, university_id),
   check (status <> 'ACCEPTED' or read_count = valid_count + quarantined_count + reread_count)
 );
 create table svc.quarantine_item (                     -- 원본 값은 저장하지 않는다
-  run_id text not null references svc.pipeline_run on delete cascade, university_id int not null,
-  row_no int not null, source_record_id text, column_name text, reason_code text not null, is_derived boolean not null default false,
-  primary key (run_id, row_no, reason_code)
+  run_id text not null, university_id int not null, source_table text not null, row_no int not null,
+  source_record_id text, column_name text, reason_code text not null, is_derived boolean not null default false,
+  primary key (run_id, source_table, row_no),
+  foreign key (run_id, university_id) references svc.pipeline_run (run_id, university_id) on delete cascade,
+  -- 원천 키가 학번이나 교번인 테이블은 키를 남기지 않는다. 개인과 무관한 번호를 쓰는 테이블만 허용한다.
+  check (source_record_id is null or source_table in ('DEPT','COURSE','GRADE','LMS_COURSE','LMS_ENROLLMENT','PROGRAM',
+         'PROGRAM_PARTICIPATION','EMPLOYMENT','COMPANY','COMPANY_ACTIVITY','INTERNSHIP','KPI_TARGET'))
 );
 
 -- ── 5. RLS ─────────────────────────────────────────────────────
@@ -270,24 +285,38 @@ create policy app_write on svc.university for all to app_user
   using ((select svc.ctx_role()) = 'PLATFORM_ADMIN') with check ((select svc.ctx_role()) = 'PLATFORM_ADMIN');
 create policy app_write on svc.sso_config for all to app_user
   using ((select svc.ctx_role()) = 'PLATFORM_ADMIN') with check ((select svc.ctx_role()) = 'PLATFORM_ADMIN');
--- 대학 관리자는 소속 대학 사용자만 관리한다. 플랫폼 역할은 만들 수 없다.
-create policy app_admin on svc.user_account for all to app_user
-  using ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()))
-  with check ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())
-              and role not in ('PLATFORM_ADMIN','DATA_OPERATOR'));
-create policy app_self on svc.user_account for select to app_user using (user_id = (select svc.ctx_user()));
+-- 사용자 관리. 본인 계정은 아무도 수정할 수 없다.
+--   대학 관리자: 소속 대학의 대학 역할만.  플랫폼 관리자: 대학 관리자와 데이터 운영자만.
+--   PLATFORM_ADMIN 계정은 앱에서 만들 수 없고 migrator가 설치할 때 등록한다.
+create function svc.can_manage_account(p_university int, p_role text) returns boolean language sql stable as $$
+  select coalesce(case svc.ctx_role()
+    when 'UNIV_ADMIN'     then p_university = svc.ctx_university() and p_role in ('STUDENT','PROFESSOR','CAREER_STAFF','PROJECT_STAFF','UNIV_ADMIN')
+    when 'PLATFORM_ADMIN' then p_role in ('UNIV_ADMIN','DATA_OPERATOR')
+  end, false) $$;
+create policy app_read on svc.user_account for select to app_user
+  using (user_id = (select svc.ctx_user()) or svc.can_manage_account(university_id, role));
+create policy app_insert on svc.user_account for insert to app_user with check (svc.can_manage_account(university_id, role));
+create policy app_update on svc.user_account for update to app_user
+  using (svc.can_manage_account(university_id, role) and user_id <> (select svc.ctx_user()))
+  with check (svc.can_manage_account(university_id, role) and user_id <> (select svc.ctx_user()));
 create policy app_insert on svc.access_log for insert to app_user with check (
   university_id = (select svc.ctx_university()) and user_id = (select svc.ctx_user()) and role = (select svc.ctx_role()));
 create policy app_read on svc.access_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()));
 
--- ── 6. 허용된 SECURITY DEFINER 함수 3개 ──────────────────────────
+-- ── 6. 허용된 SECURITY DEFINER 함수 5개 ──────────────────────────
 -- 로그인 직후에는 문맥이 없어 user_account가 0행이므로, 발급자와 subject가 정확히 맞는 1명만 돌려준다.
 create function svc.auth_lookup(p_issuer text, p_subject text)
 returns table (user_id int, university_id int, role text, person_key uuid)
 language sql stable security definer set search_path = '' as $$
   select u.user_id, u.university_id, u.role, u.person_key from svc.user_account u
   where u.issuer = p_issuer and u.subject = p_subject and u.is_active $$;
+
+-- 토큰의 서명과 대상을 검증하려면 로그인 전에 발급자 설정이 필요하다. 발급자가 정확히 맞는 1건만 돌려준다.
+create function svc.sso_lookup(p_issuer text)
+returns table (issuer text, university_id int, client_id text)
+language sql stable security definer set search_path = '' as $$
+  select c.issuer, c.university_id, c.client_id from svc.sso_config c where c.issuer = p_issuer $$;
 
 -- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
 create function svc.reset_inactive_slot() returns text
@@ -305,6 +334,17 @@ begin
   return target;
 end $$;
 
+-- 슬롯 전환. 전환 시각을 게시 계정이 직접 고치면 60초 규칙을 피할 수 있으므로 함수로만 바꾼다.
+create function svc.switch_active_slot(p_target text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare st svc.published_state;
+begin
+  select * into strict st from svc.published_state for update;
+  if p_target = st.active_slot then raise exception '이미 활성 슬롯입니다: %', p_target; end if;
+  if not exists (select 1 from svc.student where slot = p_target) then raise exception '비어 있는 슬롯으로 전환할 수 없습니다: %', p_target; end if;
+  update svc.published_state set active_slot = p_target, switched_at = clock_timestamp();
+end $$;
+
 create function svc.analyze_inactive_slot() returns void
 language plpgsql security definer set search_path = '' as $$
 declare target text; n text;
@@ -318,8 +358,9 @@ end $$;
 -- ── 7. 권한 ────────────────────────────────────────────────────
 revoke all on all functions in schema svc from public;
 grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person() to app_user, publisher;
-grant execute on function svc.auth_lookup(text, text) to app_user;
-grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot() to publisher;
+grant execute on function svc.can_manage_account(int, text) to app_user;
+grant execute on function svc.auth_lookup(text, text), svc.sso_lookup(text) to app_user;
+grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot(), svc.switch_active_slot(text) to publisher;
 do $$
 declare r record;
 begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 조회할 수 없다.
@@ -329,7 +370,6 @@ begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 �
   end loop;
 end $$;
 grant select on svc.published_state to app_user, publisher;
-grant update (active_slot, switched_at) on svc.published_state to publisher;
 grant select on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to app_user;
 grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to publisher;
 grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;

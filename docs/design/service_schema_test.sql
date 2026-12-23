@@ -34,6 +34,9 @@ insert into svc.user_account(university_id, issuer, subject, role, person_key) v
   (1,'https://idp.example/gaon','career','CAREER_STAFF', null),  (1,'https://idp.example/gaon','proj','PROJECT_STAFF', null),
   (1,'https://idp.example/gaon','admin','UNIV_ADMIN', null),     (2,'https://idp.example/nuri','admin','UNIV_ADMIN', null),
   (null,'https://idp.example/platform','plat','PLATFORM_ADMIN', null), (null,'https://idp.example/platform','ops','DATA_OPERATOR', null);
+insert into svc.user_account(university_id, issuer, subject, role, is_active) values (1,'https://idp.example/gaon','left','CAREER_STAFF', false);
+select t.fails('대학 발급자로 플랫폼 계정 생성 거부(외래키)', $q$insert into svc.user_account(issuer,subject,role) values ('https://idp.example/gaon','x','PLATFORM_ADMIN')$q$, '23503');
+select t.fails('플랫폼 발급자로 대학 계정 생성 거부(외래키)', $q$insert into svc.user_account(university_id,issuer,subject,role) values (1,'https://idp.example/platform','x','UNIV_ADMIN')$q$, '23503');
 
 -- 설계 규모로 한 슬롯을 채운다: 학생 8,600 / 성적 10만 / LMS 5만 / 비교과 1만 / 실습 2,400 / 취업 3,600
 create procedure t.load(target text) language plpgsql as $$
@@ -43,12 +46,13 @@ begin
     perform t.ctx(u, null, null);
     ns := case u when 1 then 5160 else 3440 end; ng := case u when 1 then 2160 else 1440 end;   -- 앞쪽 ng명이 졸업자
     insert into svc.department select target, u, 'D'||d, '학과'||d, '단과대' from generate_series(1,8) d;
-    insert into svc.professor select target, u, t.k('p',u,n), 'D'||(n%8+1) from generate_series(0,100) n;   -- 100번은 담당 학생이 없음
+    insert into svc.professor select target, u, t.k('p',u,n), 'D'||(n%8+1) from generate_series(0,100) n;   -- 100번은 현재 담당 학생이 없음
     insert into svc.student select target, u, t.k('s',u,n), 'D'||(n%8+1), case when n<=ng then 'GRADUATED' else 'ENROLLED' end,
       case when n<=ng then null else n%4+1 end, 2020+n%6, case when n<=ng then make_date(2024+n%3,2,20) end from generate_series(1,ns) n;
     insert into svc.student_scope select target, u, t.k('s',u,n), n<=ng or n%4+1=4, n%6=0 from generate_series(1,ns) n;
     insert into svc.student_pii select target, u, t.k('s',u,n), 'S'||u||lpad(n::text,8,'0'), '가상'||n, '000-0000-'||lpad((n%10000)::text,4,'0'), 's'||n||'@example.invalid' from generate_series(1,ns) n;
     insert into svc.advisor_assignment select target, u, t.k('s',u,n), t.k('p',u,n%100), '2024-03-01', null from generate_series(ng+1,ns) n;
+    insert into svc.advisor_assignment select target, u, t.k('s',u,n), t.k('p',u,100), '2023-03-01', '2024-02-29' from generate_series(ng+1,ng+50) n;   -- 100번은 지난 담당만 있음
     insert into svc.grade_record select target, u, g, t.k('s',u,(g%ns)+1), '교과목 '||g%400, 2021+g%5, '1', 3, g%20<>0 from generate_series(1, ns*12) g;
     insert into svc.grade_score select target, u, g, t.k('s',u,(g%ns)+1), 60+g%41, 'B+' from generate_series(1, ns*12) g;
     insert into svc.lms_enrollment select target, u, g, t.k('s',u,(g%ns)+1), '온라인 교육 '||g%100, 'COMPLETED', 100, now() from generate_series(1, ns*6) g;
@@ -97,7 +101,7 @@ select t.eq('전환 전 비활성 슬롯은 앱에 0행', (select count(*) from 
 
 set role publisher;
 begin;
-  update svc.published_state set active_slot='b', switched_at=clock_timestamp();
+  select svc.switch_active_slot('b') \g /dev/null
   select t.ctx(1,null,null) \g /dev/null
   insert into svc.release values ('r1-gaon',1,'2026-12-23');
   insert into svc.published_university values (1,'r1-gaon','2026-12-23','SUCCEEDED');
@@ -111,6 +115,39 @@ begin;
   insert into svc.published_university values (2,'r1-nuri','2026-12-23','SUCCEEDED');
   insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,numerator,denominator,value) values ('r1-nuri',2,'EMP_RATE',1,2026,'OK',1,2,50);
 commit;
+select t.fails('게시 계정이 전환 시각을 직접 수정 거부', 'update svc.published_state set switched_at = ''-infinity''', '42501');
+select t.fails('비어 있는 슬롯으로 전환 거부', $q$select svc.switch_active_slot('a')$q$, 'P0001');
+select t.fails('같은 슬롯으로 전환 거부', $q$select svc.switch_active_slot('b')$q$, 'P0001');
+begin; select t.ctx(1,null,null) \g /dev/null
+  insert into svc.quarantine_item values ('run1',1,'EMPLOYMENT',7,'5501',null,'DUPLICATE_EXACT'), ('run1',1,'STUDENT',7,null,'STATUS','CODE_UNMAPPED');
+  select t.fails('격리 목록에 학번을 키로 저장 거부', $q$insert into svc.quarantine_item values ('run1',1,'STUDENT',8,'2022010123',null,'CODE_UNMAPPED')$q$, '23514');
+  select t.ctx(2,null,null) \g /dev/null
+  select t.fails('다른 대학의 게시 참조 거부(외래키)', $q$update svc.published_university set release_id='r1-gaon'$q$, '23503');
+  select t.fails('다른 대학의 실행에 격리 기록 거부(외래키)', $q$insert into svc.quarantine_item values ('run1',2,'EMPLOYMENT',9,null,null,'X')$q$, '23503');
+  select t.fails('실패 원천 없는 실패 상태 거부', $q$update svc.published_university set last_attempt_status='FAILED'$q$, '23514');
+commit;
+
+\echo '── 같은 기준일 다시 게시'
+begin; select t.ctx(1,null,null) \g /dev/null
+  insert into svc.release values ('r2-gaon',1,'2026-12-23');
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,numerator,denominator,value)
+    values ('r2-gaon',1,'EMP_RATE',1,2026,'*','OK',61,100,61), ('r2-gaon',1,'EMP_RATE',1,2026,'D1','OK',31,50,62), ('r2-gaon',1,'EMP_RATE',1,2026,'D2','SUPPRESSED',null,null,null);
+  update svc.published_university set release_id='r2-gaon', last_attempt_at=now();
+  delete from svc.release where release_id='r1-gaon';
+commit;
+begin; select t.ctx(1,null,null) \g /dev/null
+  select t.eq('다시 게시한 뒤 게시 1건', (select count(*) from svc.release), 1), t.eq('이전 지표가 함께 정리됨', (select count(*) from svc.metric_value where release_id='r1-gaon'), 0),
+         t.eq('현재 지표는 새 값', (select value::bigint from svc.metric_value m join svc.published_university p using (release_id) where department_key='*'), 61) \g /dev/null
+commit;
+\set ON_ERROR_STOP off
+\set VERBOSITY sqlstate
+\echo '아래 23505는 기대한 오류(옛 게시를 지우지 않으면 커밋 거부)'
+begin; select t.ctx(1,null,null) \g /dev/null
+insert into svc.release values ('r3-gaon',1,'2026-12-23');
+commit;
+\set VERBOSITY default
+\set ON_ERROR_STOP on
+select t.eq('옛 게시를 남긴 중복 게시는 23505', (:'LAST_ERROR_SQLSTATE' = '23505')::int, 1);
 select t.fails('전환 직후 슬롯 비우기 거부', 'select svc.reset_inactive_slot()', 'P0001');
 
 \echo '── 문맥이 없을 때'
@@ -125,12 +162,15 @@ do $$ declare n text; c bigint; begin
 end $$;
 select t.eq('로그인 조회는 정확히 1명', (select count(*) from svc.auth_lookup('https://idp.example/gaon','stu')), 1);
 select t.eq('다른 발급자의 같은 subject는 0명', (select count(*) from svc.auth_lookup('https://idp.example/nuri','stu')), 0);
+select t.eq('비활성 계정은 로그인 조회 0명', (select count(*) from svc.auth_lookup('https://idp.example/gaon','left')), 0);
+select t.eq('로그인 전 SSO 설정은 요청한 발급자 1건', (select count(*) from svc.sso_lookup('https://idp.example/gaon') where university_id=1), 1);
+select t.eq('등록되지 않은 발급자는 0건', (select count(*) from svc.sso_lookup('https://evil.example')), 0);
+select t.fails('앱의 슬롯 전환 거부', $q$select svc.switch_active_slot('a')$q$, '42501');
 select t.fails('자식 파티션 직접 조회 거부', 'select count(*) from svc.student_b', '42501');
 select t.fails('앱의 슬롯 비우기 거부', 'select svc.reset_inactive_slot()', '42501');
 select t.fails('앱의 상세 데이터 쓰기 거부', $q$insert into svc.department values ('a',1,'X','x','x')$q$, '42501');
 
 \echo '── 역할별 조회 건수 (가온대, 기대값은 생성 규칙에서 따로 계산)'
-create or replace function pg_temp.dummy() returns int language sql as 'select 1';
 begin; select t.ctx(1,1,'STUDENT', t.k('s',1,10)) \g /dev/null
   select t.eq('학생: 학생', (select count(*) from svc.student), 1), t.eq('학생: 개인정보', (select count(*) from svc.student_pii), 1),
          t.eq('학생: 원점수', (select count(*) from svc.grade_score), 12), t.eq('학생: 지표', (select count(*) from svc.metric_value), 0) \g /dev/null
@@ -143,7 +183,7 @@ begin; select t.ctx(1,2,'PROFESSOR', t.k('p',1,96)) \g /dev/null
   select t.eq('교수: 소속 학과 지표', (select count(*) from svc.metric_value where department_key='D1'), 1), t.eq('교수: 다른 학과 지표', (select count(*) from svc.metric_value where department_key<>'D1'), 0) \g /dev/null
 commit;
 begin; select t.ctx(1,2,'PROFESSOR', t.k('p',1,100)) \g /dev/null
-  select t.eq('담당 학생이 없는 교수: 학생', (select count(*) from svc.student), 0), t.eq('담당 학생이 없는 교수: 소속 학과 행', (select count(*) from svc.professor), 1) \g /dev/null
+  select t.eq('담당이 모두 끝난 교수: 이전 담당 학생', (select count(*) from svc.student), 0), t.eq('담당이 모두 끝난 교수: 소속 학과 행', (select count(*) from svc.professor), 1) \g /dev/null
 commit;
 begin; select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
   select t.eq('취업지원: 졸업자와 4학년', (select count(*) from svc.student), 2160+750), t.eq('취업지원: 취업', (select count(*) from svc.employment), 2160),
@@ -156,16 +196,26 @@ begin; select t.ctx(1,4,'PROJECT_STAFF') \g /dev/null
 commit;
 begin; select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
   select t.eq('대학 관리자: 학생', (select count(*) from svc.student), 0), t.eq('대학 관리자: 개인정보', (select count(*) from svc.student_pii), 0),
-         t.eq('대학 관리자: 지표', (select count(*) from svc.metric_value), 3), t.eq('대학 관리자: 소속 사용자', (select count(*) from svc.user_account), 5),
+         t.eq('대학 관리자: 지표', (select count(*) from svc.metric_value), 3), t.eq('대학 관리자: 소속 사용자', (select count(*) from svc.user_account), 6), t.eq('대학 관리자: 다른 대학 사용자', (select count(*) from svc.user_account where university_id is distinct from 1), 0),
+         t.eq('대학 관리자: 실패 원천 등 게시 상태', (select count(*) from svc.published_university), 1),
          t.eq('대학 관리자: 다른 대학 지표를 조건으로 요청', (select count(*) from svc.metric_value where university_id=2), 0) \g /dev/null
   select t.fails('대학 관리자의 플랫폼 관리자 생성 거부', $q$insert into svc.user_account(university_id,issuer,subject,role) values (null,'https://idp.example/platform','x','PLATFORM_ADMIN')$q$, '42501');
   select t.fails('대학 관리자의 다른 대학 사용자 생성 거부', $q$insert into svc.user_account(university_id,issuer,subject,role) values (2,'https://idp.example/nuri','x','UNIV_ADMIN')$q$, '42501');
+  select t.fails('기존 사용자를 플랫폼 관리자로 변경 거부', $q$update svc.user_account set role='PLATFORM_ADMIN' where user_id=3$q$, '42501');
+  select t.fails('기존 사용자를 다른 대학으로 변경 거부', $q$update svc.user_account set university_id=2 where user_id=3$q$, '42501');
+  select t.fails('기존 사용자의 대학을 비우기 거부', $q$update svc.user_account set university_id=null, role='DATA_OPERATOR' where user_id=3$q$, '42501');
+  with u as (update svc.user_account set role='CAREER_STAFF' where user_id=5 returning 1) select t.eq('본인 역할 변경은 0행', (select count(*) from u), 0);
+  with u as (update svc.user_account set is_active=false where user_id=4 returning 1) select t.eq('소속 사용자 비활성화는 허용', (select count(*) from u), 1);
   select t.fails('발급자와 대학이 어긋난 사용자 거부(외래키)', $q$insert into svc.user_account(university_id,issuer,subject,role) values (1,'https://idp.example/nuri','x','UNIV_ADMIN')$q$, '23503');
 commit;
 begin; select t.ctx(null,7,'PLATFORM_ADMIN') \g /dev/null
   select t.eq('플랫폼 관리자: 대학', (select count(*) from svc.university), 2), t.eq('플랫폼 관리자: SSO', (select count(*) from svc.sso_config), 3),
-         t.eq('플랫폼 관리자: 학생', (select count(*) from svc.student), 0), t.eq('플랫폼 관리자: 지표', (select count(*) from svc.metric_value), 0) \g /dev/null
-commit;
+         t.eq('플랫폼 관리자: 학생', (select count(*) from svc.student), 0), t.eq('플랫폼 관리자: 지표', (select count(*) from svc.metric_value), 0), t.eq('플랫폼 관리자: 개인정보', (select count(*) from svc.student_pii), 0),
+         t.eq('플랫폼 관리자: 열람 기록', (select count(*) from svc.access_log), 0) \g /dev/null
+  with u as (insert into svc.user_account(university_id,issuer,subject,role) values (2,'https://idp.example/nuri','first','UNIV_ADMIN') returning 1) select t.eq('플랫폼 관리자의 첫 대학 관리자 등록', (select count(*) from u), 1);
+  select t.fails('플랫폼 관리자의 교수 계정 생성 거부', $q$insert into svc.user_account(university_id,issuer,subject,role,person_key) values (2,'https://idp.example/nuri','x','PROFESSOR',gen_random_uuid())$q$, '42501');
+  select t.fails('플랫폼 관리자의 플랫폼 관리자 생성 거부', $q$insert into svc.user_account(issuer,subject,role) values ('https://idp.example/platform','x','PLATFORM_ADMIN')$q$, '42501');
+rollback;
 begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
   select t.eq('데이터 운영자: 실행 이력', (select count(*) from svc.pipeline_run), 1), t.eq('데이터 운영자: 개인정보', (select count(*) from svc.student_pii), 0),
          t.eq('데이터 운영자: 학생', (select count(*) from svc.student), 0) \g /dev/null
@@ -184,21 +234,30 @@ begin; select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
 commit;
 begin; select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
   select t.eq('대학 관리자는 열람 기록 조회', (select count(*) from svc.access_log), 1); commit;
+begin; select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
+  select t.eq('다른 대학 관리자의 열람 기록 조회', (select count(*) from svc.access_log), 0); commit;
+begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
+  select t.eq('데이터 운영자의 열람 기록 조회', (select count(*) from svc.access_log), 0); commit;
 
 \echo '── 다음 게시: 누리대 실패, 직전 데이터를 옮겨 유지'
 reset role; update svc.published_state set min_gap = '0'; set role publisher;
 select t.eq('이번에는 슬롯 a를 비운다', (svc.reset_inactive_slot() = 'a')::int, 1);
 begin; select t.ctx(2,null,null) \g /dev/null
-  insert into svc.department select 'a', university_id, department_key, name, college from svc.department where slot='b';
-  insert into svc.student select 'a', university_id, student_key, department_key, status_code, grade_level, admission_year, graduated_on from svc.student where slot='b';
-  insert into svc.student_scope select 'a', university_id, student_key, career_scope, project_scope from svc.student_scope where slot='b';
-  update svc.published_university set last_attempt_as_of='2026-12-24', last_attempt_status='FAILED';
-  update svc.published_state set active_slot='a', switched_at=clock_timestamp();
+  do $c$ declare n text; cols text; c1 bigint; c2 bigint; total bigint := 0; begin   -- 외래키 순서대로 모든 슬롯 테이블을 옮기고 대조
+    foreach n in array array['department','professor','company','student','student_scope','advisor_assignment','student_pii','grade_record','grade_score','lms_enrollment','employment','internship','program_participation'] loop
+      select string_agg(quote_ident(column_name), ',' order by ordinal_position) into cols from information_schema.columns where table_schema='svc' and table_name=n and column_name<>'slot';
+      execute format('insert into svc.%I (slot,%s) select ''a'',%s from svc.%I where slot=''b''', n, cols, cols, n);
+      execute format('select count(*) filter (where slot=''a''), count(*) filter (where slot=''b'') from svc.%I', n) into c1, c2;
+      if c1 <> c2 or c1 = 0 then raise exception '실패: % 옮기기 대조 (% / %)', n, c1, c2; end if; total := total + c1;
+    end loop; raise notice '통과: 슬롯 테이블 13개를 모두 옮기고 건수 일치 (%행)', total;
+  end $c$;
+  update svc.published_university set last_attempt_as_of='2026-12-24', last_attempt_status='FAILED', last_failed_sources='{LMS}';
+  select svc.switch_active_slot('a') \g /dev/null
 commit;
 set role app_user;
 begin; select t.ctx(2,3,'CAREER_STAFF') \g /dev/null
   select t.eq('옮긴 누리대 데이터 조회', (select count(*) from svc.student), 1940);
-  select t.eq('기준일은 직전 성공, 시도는 실패로 표시', (select count(*) from svc.published_university p join svc.release r using (release_id) where r.as_of_date='2026-12-23' and p.last_attempt_status='FAILED'), 1);
+  select t.eq('기준일은 직전 성공, 시도는 실패로 표시', (select count(*) from svc.published_university p join svc.release r using (release_id) where r.as_of_date='2026-12-23' and p.last_attempt_status='FAILED' and p.last_failed_sources='{LMS}'), 1);
 commit;
 set role publisher;
 select t.eq('슬롯 b를 비워도 활성 슬롯 a는 유지', (svc.reset_inactive_slot() = 'b')::int, 1);
@@ -211,9 +270,11 @@ reset role;
 select t.eq('RLS 강제가 빠진 테이블(파티션 포함, 예외 1개)', (select count(*) from pg_class where relnamespace='svc'::regnamespace and relkind in ('r','p') and relname<>'published_state' and not (relrowsecurity and relforcerowsecurity)), 0);
 select t.eq('앱·게시 계정에 직접 권한이 있는 파티션', (select count(*) from pg_class c, unnest(array['app_user','publisher']) r where relnamespace='svc'::regnamespace and relispartition and relkind='r' and has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate')), 0);
 select t.eq('security_invoker가 없는 뷰와 Materialized View', (select count(*) from pg_class where relnamespace='svc'::regnamespace and (relkind='m' or relkind='v' and not coalesce(reloptions::text ~ 'security_invoker=(true|on|1)', false))), 0);
-select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('auth_lookup','reset_inactive_slot','analyze_inactive_slot')), 0);
+select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('auth_lookup','sso_lookup','reset_inactive_slot','analyze_inactive_slot','switch_active_slot')), 0);
 select t.eq('부모 파티션 테이블의 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid where c.relnamespace='svc'::regnamespace and c.relkind='p' and k.contype='f'), 0);
 select t.eq('외래키가 없는 슬롯 파티션(학과·기업 제외)', (select count(*) from pg_class c where relnamespace='svc'::regnamespace and relispartition and relkind='r' and relname !~ '^(department|company)_[ab]$' and not exists (select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='f')), 0);
+select t.eq('반대 슬롯을 가리키는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and right(c.relname,2) <> right(f.relname,2)), 0);
+select t.eq('슬롯이 없는 테이블에서 슬롯 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and not c.relispartition and (f.relispartition or f.relkind='p')), 0);
 select t.eq('RLS 우회 권한이 있는 런타임 계정', (select count(*) from pg_roles where rolname in ('app_user','publisher') and (rolsuper or rolbypassrls)), 0);
 
 \echo '── 실측: 두 슬롯을 모두 채운 크기와 조회 시간'
@@ -223,7 +284,7 @@ select svc.analyze_inactive_slot();
 reset role;
 select '슬롯 1개 크기: '||pg_size_pretty(sum(pg_total_relation_size(oid))) from pg_class where relnamespace='svc'::regnamespace and relispartition and relkind='r' and relname like '%\_b';
 select '  '||relname||': '||pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relnamespace='svc'::regnamespace and relispartition and relkind='r' and relname like '%\_b' order by pg_total_relation_size(oid) desc limit 4;
-update svc.published_state set active_slot='b';
+set role publisher; select svc.switch_active_slot('b') \g /dev/null
 set role app_user;
 begin; select t.ctx(1,2,'PROFESSOR', t.k('p',1,3)) \g /dev/null
 \timing on
@@ -232,4 +293,3 @@ select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
 select '취업지원 학생+개인정보+취업 조인: '||count(*) from svc.student s join svc.student_pii p using (university_id, student_key) join svc.employment e using (university_id, student_key);
 \timing off
 commit;
-\echo '모든 검사 통과'
