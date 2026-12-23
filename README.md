@@ -20,30 +20,48 @@
 
 필요한 것: Docker(Compose 포함), [uv](https://docs.astral.sh/uv/), 디스크 여유 약 25GB, 메모리 8GB 이상 권장
 
-처음 한 번, 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다.
+Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하지 않았습니다.
+
+**1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다.
 
 ```bash
-python3 scripts/init_env.py
+uv run python scripts/init_env.py
 ```
 
-원천과 저장소를 시작합니다.
+**2. Glue 이미지 받기** (처음 한 번). 디스크를 약 12GB 쓰며 회선에 따라 오래 걸립니다.
+
+```bash
+docker compose --profile job pull glue
+```
+
+**3. 원천과 저장소 시작**
 
 ```bash
 docker compose up -d --wait storage oracle lms
 ```
 
-시험을 실행합니다. 처음에는 Glue 이미지를 받느라 오래 걸립니다.
+**4. 시험 실행**
 
 ```bash
 uv run pytest tests/local
 ```
 
-서비스 DB 구조와 지표 산식은 Docker 구성과 관계없이 확인할 수 있습니다. 첫 번째 명령에는 PostgreSQL 실행 파일이 필요합니다.
+**5. 끝내기**. 데이터는 남습니다.
 
 ```bash
-docs/design/run_test.sh
+docker compose down
+```
+
+비밀번호를 새로 만들려면 `docker compose down -v`로 **데이터까지 모두 지운 뒤** `.env`와 `.local/`을 지우고 1번부터 다시 합니다.
+
+### 서비스 DB 구조와 지표 산식 시험
+
+위 과정과 관계없이 따로 실행할 수 있습니다.
+
+```bash
+docker run --rm --network none -v "$PWD/docs/design:/design:ro" -e PG_BIN=/usr/lib/postgresql/17/bin postgres:17.12 bash /design/run_test.sh
 ```
 
 ```bash
-python3 docs/design/metric_check.py
+uv run python docs/design/metric_check.py
 ```

@@ -60,10 +60,13 @@ services:
       TZ: Asia/Seoul
       AWS_REGION: us-east-1
       AWS_EC2_METADATA_DISABLED: "true"
-      AWS_ACCESS_KEY_ID: ${S3_REFINER_ACCESS_KEY:-}
-      AWS_SECRET_ACCESS_KEY: ${S3_REFINER_SECRET_KEY:-}
+      AWS_ACCESS_KEY_ID: ${S3_REFINER_ACCESS_KEY:?scripts/init_env.py를 먼저 실행하세요}
+      AWS_SECRET_ACCESS_KEY: ${S3_REFINER_SECRET_KEY:?scripts/init_env.py를 먼저 실행하세요}
       S3_ENDPOINT: http://storage:8333
-    volumes: [".:/work:ro"]
+    volumes:                     # .env와 .local/이 들어가지 않도록 필요한 폴더만 연결한다
+      - ./scripts:/work/scripts:ro
+      - ./pipeline:/work/pipeline:ro
+      - ./tests/local/jobs:/work/tests/local/jobs:ro
 
 volumes:
   storage-data:

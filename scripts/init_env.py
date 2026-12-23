@@ -29,8 +29,9 @@ def main():
         access, secret = secrets.token_hex(10), secrets.token_hex(20)
         env[f"S3_{name}_ACCESS_KEY"], env[f"S3_{name}_SECRET_KEY"] = access, secret
         identities.append({"name": name.lower(), "credentials": [{"accessKey": access, "secretKey": secret}], "actions": actions})
-    s3_file.parent.mkdir(mode=0o700, exist_ok=True)
-    write(s3_file, json.dumps({"identities": identities}, indent=2), 0o644)  # 컨테이너의 다른 사용자도 읽는다
+    s3_file.parent.mkdir(exist_ok=True)
+    s3_file.parent.chmod(0o700)
+    write(s3_file, json.dumps({"identities": identities}, indent=2), 0o644)  # 저장소 컨테이너의 일반 사용자가 읽는다
     write(env_file, "".join(f"{k}={v}\n" for k, v in env.items()), 0o600)
     print("만들었습니다: .env, .local/s3.json (저장소에 올라가지 않습니다)")
 
@@ -38,6 +39,7 @@ def main():
 def write(path, text, mode):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.chmod(path, mode)                                # PC의 umask 설정과 관계없이 같은 권한으로
         f.write(text)
 
 

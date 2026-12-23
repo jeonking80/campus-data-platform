@@ -38,15 +38,21 @@ def test_korean_is_kept(cur):
     assert [n for n, in cur.execute("select name from ora$ptt_types order by id")] == ["김가온", "뷁누리"]
 
 
+def exact_numbers(cursor, column):
+    """소수 자리가 0이 아닌 NUMBER만 Decimal로 받는다. 자릿수를 알 수 없는 계산 결과도 Decimal이 된다"""
+    if column.type_code is oracledb.DB_TYPE_NUMBER and column.scale != 0:
+        return cursor.var(Decimal, arraysize=cursor.arraysize)
+
+
 def test_number_is_exact(cur):
-    """기본값은 실수(float)로 바뀌므로 Decimal로 받도록 지정해야 한다"""
-    assert isinstance(cur.execute("select score from ora$ptt_types where id = 1").fetchone()[0], float)
-    before, oracledb.defaults.fetch_decimals = oracledb.defaults.fetch_decimals, True
-    try:
-        rows = cur.connection.cursor().execute("select score from ora$ptt_types order by id").fetchall()
-    finally:
-        oracledb.defaults.fetch_decimals = before
-    assert rows == [(Decimal("87.35"),), (Decimal("0.1"),)]
+    """기본값은 소수를 실수(float)로 바꾼다. 전역 설정은 정수까지 Decimal로 바꾸므로 커서마다 지정한다"""
+    query = "select id, score from ora$ptt_types order by id"
+    assert [type(v) for v in cur.execute(query).fetchone()] == [int, float]
+    exact = cur.connection.cursor()
+    exact.outputtypehandler = exact_numbers
+    rows = exact.execute(query).fetchall()
+    assert rows == [(1, Decimal("87.35")), (2, Decimal("0.1"))]
+    assert [type(v) for v in rows[0]] == [int, Decimal]
 
 
 def test_date_has_time_but_no_zone(cur):

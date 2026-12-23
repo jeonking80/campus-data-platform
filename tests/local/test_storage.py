@@ -16,7 +16,8 @@ def test_bucket_permissions(admin, prefix, identity):
     readable = {b for b in BUCKETS if error_code(client.get_object, Bucket=b, Key=prefix + "seed") is None}
     listable = {b for b in BUCKETS if error_code(client.list_objects_v2, Bucket=b, Prefix=prefix) is None}
     writable = {b for b in BUCKETS if error_code(client.put_object, Bucket=b, Key=prefix + identity, Body=b"x") is None}
-    assert (readable, listable, writable) == (READ[identity], READ[identity], WRITE[identity])
+    deletable = {b for b in BUCKETS if error_code(client.delete_object, Bucket=b, Key=prefix + "seed") is None}
+    assert (readable, listable, writable, deletable) == (READ[identity], READ[identity], WRITE[identity], WRITE[identity])
 
 
 def test_unknown_key_is_rejected(admin, prefix):
@@ -28,7 +29,8 @@ def test_unknown_key_is_rejected(admin, prefix):
 
 
 def test_raw_is_not_overwritten(admin, prefix):
-    """COL-11: 저장된 원본은 조건부 쓰기로 덮어쓰기를 막는다"""
+    """COL-11: 저장된 원본은 조건부 쓰기로 덮어쓰기를 막는다.
+    조건을 빼면 수집기의 키로 덮어쓸 수 있으므로, 수집기는 이 조건을 넣는 함수 하나로만 저장해야 한다"""
     client, key = s3_client("COLLECTOR"), prefix + "part.parquet"
     client.put_object(Bucket="lake-raw", Key=key, Body=b"first", IfNoneMatch="*")
     assert error_code(client.put_object, Bucket="lake-raw", Key=key, Body=b"second", IfNoneMatch="*") == "PreconditionFailed"

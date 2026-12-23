@@ -24,7 +24,7 @@ def install_httpfs(con):
         with urllib.request.urlopen(request, timeout=60) as r:
             with gzip.open(r) as src, open(target, "wb") as dst:
                 shutil.copyfileobj(src, dst)
-        con.execute(f"install '{target}'")
+        con.execute("install '{}'".format(str(target).replace("'", "''")))
 
 
 def connect(endpoint, access_key, secret_key):
