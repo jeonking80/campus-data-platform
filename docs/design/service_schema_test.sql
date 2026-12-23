@@ -73,6 +73,9 @@ select svc.analyze_inactive_slot();
 begin; select t.ctx(1,null,null) \g /dev/null
   select t.fails('활성 슬롯에 쓰기 거부', $q$insert into svc.department values ('a',1,'X','x','x')$q$, '42501');
   select t.fails('문맥과 다른 대학에 쓰기 거부', $q$insert into svc.department values ('b',2,'X','x','x')$q$, '42501');
+  select t.fails('원천 코드 UNKNOWN을 그대로 게시 거부', $q$insert into svc.employment(slot,university_id,student_key,survey_year,outcome_code) values ('b',1,t.k('s',1,3000),2026,'UNKNOWN')$q$, '23514');
+  select t.fails('취업이 아닌 졸업자의 직장 정보 거부', $q$insert into svc.employment(slot,university_id,student_key,survey_year,outcome_code,company_name) values ('b',1,t.k('s',1,3000),2026,'UNKNOWN_QUARANTINED','x')$q$, '23514');
+  select t.fails('한 졸업자에게 상태 2행 거부', $q$insert into svc.employment(slot,university_id,student_key,survey_year,outcome_code) values ('b',1,t.k('s',1,1),2020,'NOT_EMPLOYED')$q$, '23505');
   select t.fails('없는 학생의 성적 거부(외래키)', $q$insert into svc.grade_record values ('b',1,-1,gen_random_uuid(),'x',2025,'1',3,true)$q$, '23503');
   select t.fails('게시 계정의 직접 TRUNCATE 거부', 'truncate svc.student_a', '42501');
 commit;
@@ -107,6 +110,25 @@ begin;
   insert into svc.published_university values (1,'r1-gaon','2026-12-23','SUCCEEDED');
   insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,numerator,denominator,value)
     values ('r1-gaon',1,'EMP_RATE',1,2026,'*','OK',60,100,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D1','OK',30,50,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D2','SUPPRESSED',null,null,null);
+  -- 달성률·증가율 뷰 확인용. 뒤의 조회 건수에 섞이지 않도록 되돌린다
+  savepoint progress;
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_value,base_year,base_value) values
+    ('r1-gaon',1,'M1',1,2026,'OK',92.0,90,2025,60), ('r1-gaon',1,'M2',1,2026,'OK',54.0,60,2025,60), ('r1-gaon',1,'M3',1,2026,'OK',179.9,0,2025,200),
+    ('r1-gaon',1,'M4',1,2026,'SUPPRESSED',null,90,2025,60), ('r1-gaon',1,'M5',1,2026,'NOT_COMPUTABLE',null,90,2025,60), ('r1-gaon',1,'M6',1,2026,'OK',1,null,null,null);
+  set local role app_user;
+  select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
+  select t.eq('달성률·증가율이 참조 계산과 다른 행', (select count(*) from (values
+      ('M1','OK',102.2,'ACHIEVED','OK',53.3,32.0), ('M2','OK',90.0,'IN_PROGRESS','OK',-10.0,-6.0), ('M3','NOT_COMPUTABLE',null,null,'OK',-10.1,-20.1),
+      ('M4','SUPPRESSED',null,null,'SUPPRESSED',null,null), ('M5','NOT_COMPUTABLE',null,null,'NOT_COMPUTABLE',null,null),
+      ('M6','NOT_COMPUTABLE',null,null,'NOT_COMPUTABLE',null,null)) e(metric_code, a, b, c, d, f, g)
+    left join svc.metric_progress p using (metric_code)
+    where (p.achievement_status, p.achievement_pct, p.achievement_level, p.growth_status, p.growth_pct, p.growth_diff) is distinct from (e.a, e.b, e.c, e.d, e.f, e.g)), 0);
+  select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
+  select t.eq('다른 대학 관리자에게 달성률 뷰도 보이지 않음', (select count(*) from svc.metric_progress where university_id = 1), 0);
+  select t.ctx(1,1,'STUDENT', t.k('s',1,10)) \g /dev/null
+  select t.eq('학생에게 달성률 뷰도 보이지 않음', (select count(*) from svc.metric_progress), 0);
+  rollback to savepoint progress;
+  select t.fails('값이 없는 정상 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status) values ('r1-gaon',1,'M9',1,2026,'OK')$q$, '23514');
   select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'D3','SUPPRESSED',3)$q$, '23514');
   insert into svc.pipeline_run values ('run1',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,5,0,now(),now(),null);
   select t.fails('대조가 맞지 않는 승인 거부', $q$insert into svc.pipeline_run values ('run2',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,4,0,now(),now(),null)$q$, '23514');

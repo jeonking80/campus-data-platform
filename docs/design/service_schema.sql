@@ -114,10 +114,16 @@ create table svc.lms_enrollment (
   primary key (slot, university_id, enrollment_id)
 ) partition by list (slot);
 create index on svc.lms_enrollment (university_id, student_key);
-create table svc.employment (
+create table svc.employment (                       -- 졸업자마다 최종 판정 1행. 등록이 없어도 1행이 있다
   slot text not null, university_id int not null, student_key uuid not null, survey_year smallint not null,
-  outcome_code text not null, company_name text, work_sido_code text, employed_on date,
-  primary key (slot, university_id, student_key, survey_year)
+  outcome_code text not null check (outcome_code in (
+    'EMP_HEALTH_INS','EMP_OVERSEAS','EMP_AGRICULTURE','EMP_ARTIST','EMP_FOUNDER','EMP_FREELANCER',
+    'EXC_FURTHER_STUDY','EXC_MILITARY','EXC_UNABLE','EXC_FOREIGN','EXC_APPROVED',
+    'NOT_EMPLOYED','UNKNOWN_UNREGISTERED','UNKNOWN_QUARANTINED')),
+  company_name text, work_sido_code text, employed_on date,
+  -- 직장 정보는 최종 상태가 취업인 졸업자에게만 채운다
+  check (outcome_code like 'EMP\_%' or (company_name is null and work_sido_code is null and employed_on is null)),
+  primary key (slot, university_id, student_key)
 ) partition by list (slot);
 create table svc.company (
   slot text not null, university_id int not null, company_key text not null,
@@ -187,11 +193,13 @@ create table svc.metric_value (
   department_name text,
   segment text not null default '*',                   -- 예: 현장실습 참여/미참여
   status text not null check (status in ('OK','SUPPRESSED','NOT_COMPUTABLE')),
-  numerator numeric, denominator numeric, value numeric, target_value numeric, base_value numeric,
+  numerator numeric, denominator numeric, value numeric,
+  target_value numeric, base_year smallint, base_value numeric,      -- 산학협력 엑셀의 '사업목표' 시트에서만 온다
   primary key (release_id, metric_code, formula_version, ref_year, department_key, segment),
   foreign key (release_id, university_id) references svc.release (release_id, university_id) on delete cascade,
   -- 숨긴 값은 서비스 DB에 숫자 자체를 저장하지 않는다.
-  check (status = 'OK' or (numerator is null and denominator is null and value is null))
+  check (status = 'OK' or (numerator is null and denominator is null and value is null)),
+  check (status <> 'OK' or value is not null)
 );
 create table svc.pipeline_run (
   run_id text primary key, university_id int not null references svc.university, source_code text not null, as_of_date date not null,
@@ -355,7 +363,20 @@ begin
   end loop;
 end $$;
 
--- ── 7. 권한 ────────────────────────────────────────────────────
+-- ── 7. 달성률·증가율 뷰 ─────────────────────────────────────────
+-- 산식은 지표 정의서 6장. 화면, 보고서, AI가 모두 이 뷰를 쓴다. security_invoker가 없으면 RLS를 우회한다.
+create view svc.metric_progress with (security_invoker = true) as
+select m.*,
+  case when m.status <> 'OK' then m.status when m.target_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as achievement_status,
+  a.achievement_pct,
+  case when a.achievement_pct >= 100 then 'ACHIEVED' when a.achievement_pct >= 80 then 'IN_PROGRESS' when a.achievement_pct < 80 then 'AT_RISK' end as achievement_level,
+  case when m.status <> 'OK' then m.status when m.base_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as growth_status,
+  case when m.status = 'OK' and m.base_value > 0 then round((m.value - m.base_value) * 100 / m.base_value, 1) end as growth_pct,
+  case when m.status = 'OK' and m.base_value > 0 then m.value - m.base_value end as growth_diff
+from svc.metric_value m
+cross join lateral (select case when m.status = 'OK' and m.target_value > 0 then round(m.value * 100 / m.target_value, 1) end) a(achievement_pct);
+
+-- ── 8. 권한 ────────────────────────────────────────────────────
 revoke all on all functions in schema svc from public;
 grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person() to app_user, publisher;
 grant execute on function svc.can_manage_account(int, text) to app_user;
@@ -370,7 +391,7 @@ begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 �
   end loop;
 end $$;
 grant select on svc.published_state to app_user, publisher;
-grant select on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to app_user;
+grant select on svc.release, svc.published_university, svc.metric_value, svc.metric_progress, svc.pipeline_run, svc.quarantine_item to app_user;
 grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to publisher;
 grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;
 grant select, insert on svc.access_log to app_user;
