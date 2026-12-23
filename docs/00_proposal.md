@@ -151,7 +151,7 @@ flowchart LR
 | Docker Compose | ECS Fargate | 같은 컨테이너 이미지 |
 | Terraform 코드 | 위 자원 전체 | 문법 검사와 모의 테스트까지. **실제 생성은 하지 않음** |
 
-Athena는 기존에 Trino 계열 엔진을 써 왔고, 2026년 12월 DuckDB 기반 엔진이 미리보기로 발표되었다고 보도되었습니다. 미리보기 단계이므로 집계 SQL은 가능한 한 표준 문법으로 작성합니다.
+Athena 엔진 버전 3은 Trino 기반이며, AWS는 2026년 12월 현재 DuckDB 엔진을 미리보기로 제공하면서 앞으로의 Athena SQL 엔진이라고 안내합니다. 아직 미리보기 단계이므로 집계 SQL은 가능한 한 표준 문법으로 작성합니다.
 
 ## 6. 데이터 설계
 
@@ -215,7 +215,7 @@ Athena는 기존에 Trino 계열 엔진을 써 왔고, 2026년 12월 DuckDB 기�
 | 취업자 | 건강보험 직장가입자, 해외취업자, 농림어업종사자, 개인창작활동종사자, 1인 창(사)업자, 프리랜서 |
 | 제외 대상 | 진학자, 입대자, 취업불가능자, 외국인유학생, 제외인정자 |
 
-한국교육개발원 「고등교육기관 졸업자 취업통계조사」의 구분을 참고했습니다. 세부 판정 기준은 조사 연도마다 달라질 수 있으므로 **1단계에서 해당 연도 지침 원문과 대조한 뒤 산식 버전 1로 확정**합니다. '미상'은 취업자로 세지 않고 분모에는 남기며, 건수를 화면에 따로 표시합니다.
+한국교육개발원 「고등교육기관 졸업자 취업통계조사」의 구분을 참고했습니다. 세부 판정 기준은 조사 연도마다 달라질 수 있으므로 **0단계에서 해당 연도 지침 원문과 대조한 뒤 산식 버전 1로 확정**합니다. '미상'은 취업자로 세지 않고 분모에는 남기며, 건수를 화면에 따로 표시합니다.
 
 ### 그 밖의 지표
 
@@ -250,8 +250,8 @@ Athena는 기존에 Trino 계열 엔진을 써 왔고, 2026년 12월 DuckDB 기�
 | 항목 | 방식 | 주의할 점 |
 |---|---|---|
 | 원천·파이프라인·Keycloak | 로컬 Docker | 메모리 사용량이 커 필요한 묶음만 골라 실행하도록 구성 |
-| Oracle Database Free | 로컬 컨테이너 | CPU 2개, 메모리 2GB, 사용자 데이터 12GB 제한 |
-| 공개 데모 DB | Neon 무료 플랜, 새 프로젝트 | 게시 데이터 **200MB 이하** 목표. 한도는 생성 시점에 재확인 |
+| Oracle Database Free | 로컬 컨테이너 | CPU 2개, 메모리 2GB, 사용자 데이터 12GB 제한. 보안 패치가 제공되지 않으므로 외부에 공개하지 않음 |
+| 공개 데모 DB | Neon 무료 플랜, 새 프로젝트 | 프로젝트당 저장 1GB, 월 100 CU-시간, 전송 5GB. 게시 데이터는 **200MB 이하** 목표 |
 | 공개 데모 화면 | Vercel Hobby | 비상업적 개인 용도로만 사용 |
 | 자동 검증·예약 실행 | GitHub Actions 공개 저장소 | 실패하면 로컬 검증으로 전환하고 결과를 문서로 남김 |
 | LLM | 무료 한도 | 사용자별·일별 호출 제한 |
@@ -321,11 +321,11 @@ AI 도구를 사용해 구현했다는 점도 밝힙니다. 문제 정의, 업�
 - [e-나라지표: 고등교육기관 졸업자 취업통계](https://www.index.go.kr/unify/idx-info.do?idxCd=1551)
 - [AWS Glue: Docker 이미지로 로컬 개발·시험](https://docs.aws.amazon.com/glue/latest/dg/develop-local-docker-image.html)
 - [Amazon Athena 엔진 버전 3](https://docs.aws.amazon.com/athena/latest/ug/engine-versions-reference-0003.html)
-- [GeekWire: Athena의 DuckDB 기반 엔진 발표 보도](https://www.geekwire.com/2026/amazons-duckdb-bet-takes-shape-as-aws-rebuilds-athena-data-service-around-the-popular-database/)
+- [Amazon Athena FAQ (DuckDB 엔진)](https://aws.amazon.com/athena/faqs/)
 - [Oracle Database Free FAQ](https://www.oracle.com/database/free/faq/)
 - [MinIO 저장소 (보관 처리됨)](https://github.com/minio/minio)
 - [Neon 무료 플랜 한도](https://neon.com/faqs/free-plan-limits-and-quotas)
 - [Vercel 공정 사용 지침](https://vercel.com/docs/limits/fair-use-guidelines)
 - [Terraform 모의 테스트](https://developer.hashicorp.com/terraform/language/tests/mocking)
 
-참고 자료는 2026-12-23에 검색 결과로 확인했으며, 일부 원문은 직접 열어 대조하지 못했습니다. 수치와 산식은 0단계에서 원문과 다시 대조합니다.
+2026-12-23 기준으로 Athena FAQ, Neon, Oracle Database Free는 원문을 직접 확인했습니다. 나머지는 검색 결과로 확인했습니다. 특히 **취업률 산식은 원문 사이트에 접속하지 못해 아직 대조 전**이며, 0단계에서 확정합니다.
