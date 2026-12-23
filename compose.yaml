@@ -1,0 +1,72 @@
+# 로컬 실행 환경. 처음 한 번 `python3 scripts/init_env.py`로 비밀번호와 접근 키를 만든 뒤 실행한다.
+# 이미지는 태그와 다이제스트를 함께 고정한다. 포트는 이 PC에서만 접속할 수 있게 127.0.0.1에만 연다.
+name: campus-data-platform
+
+services:
+  storage:                       # S3 호환 저장소
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    command: server -dir=/data -ip=storage -ip.bind=0.0.0.0 -s3 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=256 -volume.max=100
+    ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
+    volumes:
+      - storage-data:/data
+      - ./.local/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/healthz && nc -z 127.0.0.1 8333"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  oracle:                        # 학사 원천. 보안 패치가 없으므로 외부에 열지 않는다
+    image: gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_ADMIN_PASSWORD:?scripts/init_env.py를 먼저 실행하세요}
+      TZ: Asia/Seoul
+    ports: ["127.0.0.1:${ORACLE_PORT:-1521}:1521"]
+    volumes: [oracle-data:/opt/oracle/oradata]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  lms:                           # LMS와 비교과 원천
+    image: &postgres postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    environment:
+      POSTGRES_DB: lms
+      POSTGRES_PASSWORD: ${LMS_ADMIN_PASSWORD:?scripts/init_env.py를 먼저 실행하세요}
+    ports: ["127.0.0.1:${LMS_PORT:-5433}:5432"]
+    volumes: [lms-data:/var/lib/postgresql/data]
+    healthcheck: &pg-health
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  service-db:                    # 화면이 읽는 서비스 DB. 공개 데모에서는 Neon이 대신한다
+    image: *postgres
+    environment:
+      POSTGRES_DB: svc
+      POSTGRES_PASSWORD: ${SERVICE_ADMIN_PASSWORD:?scripts/init_env.py를 먼저 실행하세요}
+    ports: ["127.0.0.1:${SERVICE_PORT:-5434}:5432"]
+    volumes: [service-data:/var/lib/postgresql/data]
+    healthcheck: *pg-health
+
+  glue:                          # 정제 작업. 상시 실행하지 않고 `docker compose run --rm glue <스크립트>`로 쓴다
+    image: amazon/aws-glue-libs:5.0.10-amd64@sha256:b6413f74baad9901768513f40f029e9832b84c4eaa921589fa962a9b1ed61df3
+    profiles: [job]
+    entrypoint: ["/bin/bash", "/work/scripts/glue_submit.sh"]
+    working_dir: /work
+    environment:
+      TZ: Asia/Seoul
+      AWS_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_ACCESS_KEY_ID: ${S3_REFINER_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${S3_REFINER_SECRET_KEY:-}
+      S3_ENDPOINT: http://storage:8333
+    volumes: [".:/work:ro"]
+
+volumes:
+  storage-data:
+  oracle-data:
+  lms-data:
+  service-data:

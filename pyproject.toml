@@ -1,0 +1,17 @@
+[project]
+name = "campus-data-platform"
+version = "0.1.0"
+description = "대학 성과 데이터 통합·분석 플랫폼"
+requires-python = ">=3.11"
+dependencies = ["boto3", "duckdb", "oracledb", "psycopg[binary]", "pyarrow"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["local: 로컬 Docker가 필요한 시험"]
+
+[tool.uv]
+package = false

@@ -1,2 +1,49 @@
 # campus-data-platform
+
 대학 성과 데이터 통합·분석 플랫폼 (학사·LMS·취업 데이터 파이프라인, 멀티테넌트, SSO, AI 분석)
+
+> 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
+
+현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 실행 환경과 저장소 연동까지 확인했고, 데이터 생성과 수집은 아직 없습니다.
+
+## 문서
+
+| 문서 | 내용 |
+|---|---|
+| [프로젝트 기획서](docs/00_proposal.md) | 목적, 시나리오, 기술 구성, 단계 |
+| [데이터 설계서](docs/01_data-design.md) | 원천, 수집, 격리, 재실행, 게시, 권한 |
+| [지표 정의서](docs/02_metric-definitions.md) | 지표 산식과 비공개 규칙 |
+| [시험 목록](docs/03_test-scenarios.md) | 단계별 시험과 기대 결과 |
+| [1단계 결과](docs/results/phase-1.md) | 실행한 시험과 실측값 |
+
+## 로컬 실행
+
+필요한 것: Docker(Compose 포함), [uv](https://docs.astral.sh/uv/), 디스크 여유 약 25GB, 메모리 8GB 이상 권장
+
+처음 한 번, 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다.
+
+```bash
+python3 scripts/init_env.py
+```
+
+원천과 저장소를 시작합니다.
+
+```bash
+docker compose up -d --wait storage oracle lms
+```
+
+시험을 실행합니다. 처음에는 Glue 이미지를 받느라 오래 걸립니다.
+
+```bash
+uv run pytest tests/local
+```
+
+서비스 DB 구조와 지표 산식은 Docker 구성과 관계없이 확인할 수 있습니다. 첫 번째 명령에는 PostgreSQL 실행 파일이 필요합니다.
+
+```bash
+docs/design/run_test.sh
+```
+
+```bash
+python3 docs/design/metric_check.py
+```
