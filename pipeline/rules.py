@@ -163,9 +163,11 @@ def folder(name, univ, run):
 
 
 def load(univ):
-    """대학의 매핑과 공통 코드. {codes: {이름: {원천 값: 표준 값}}, formats: {이름: 정규식}, sido: 대학 소재지}"""
+    """대학의 매핑과 공통 코드. {codes: {이름: {원천 값: 표준 값}}, formats: {이름: 정규식}, people: 모든 대학의 학번과 교번 정규식, sido: 대학 소재지}"""
     def read(path):
         return tomllib.loads(path.read_text(encoding="utf-8"))
     own, common = read(HERE / "universities" / f"{univ.lower()}.toml"), read(HERE / "codes.toml")
     sido = {name: code for code, names in common.pop("sido").items() for name in names}
-    return {"codes": {**common, **own["codes"], "sido": sido}, "formats": {**own["formats"], "company": r"C-\d{4}", "internship": r"I-\d{5}"}, "sido": own["sido"]}
+    # 다른 대학의 학번이 섞여 들어와도 알아볼 수 있게 모든 대학의 형식을 모은다
+    people = sorted({read(p)["formats"][k] for p in (HERE / "universities").glob("*.toml") for k in ("student", "professor")})
+    return {"codes": {**common, **own["codes"], "sido": sido}, "formats": {**own["formats"], "company": r"C-\d{4}", "internship": r"I-\d{5}"}, "people": people, "sido": own["sido"]}

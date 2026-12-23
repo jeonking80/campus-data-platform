@@ -234,8 +234,7 @@ class Refinery:
             return F.lit(None).cast("string")
         columns = ("record_id",) if name == "EMPLOYMENT" else rule.keys
         parts = [self.canonical(self.kind(rule, c), F.col(f"r.`{c}`")) for c in columns]
-        formats = self.config["formats"]
-        person = rf"(?i)(?<![0-9A-Z])(?:{formats['student']}|{formats['professor']})(?![0-9A-Z])"
+        person = rf"(?i)(?<![0-9A-Z])(?:{'|'.join(self.config['people'])})(?![0-9A-Z])"
         wrong = F.exists("errors", lambda e: e["column"].isin(*columns) & e["reason"].isin("TYPE_INVALID", "RANGE_INVALID", "CODE_UNMAPPED"))
         key = F.concat_ws("|", *parts)
         return F.when(reduce(lambda a, b: a & b, [p.isNotNull() for p in parts]) & ~F.coalesce(wrong, F.lit(False)) & ~key.rlike(person), key)

@@ -109,6 +109,8 @@ class Runner:
 
     def _fail(self, run_id, failure, detail):
         log.error("수집 실패 %s %s: %s", run_id, failure, detail)
+        if self.ops.get(run_id)["status"] == "FAILED":
+            return "FAILED"         # 잠금 접속이 끊긴 사이에 다른 실행이 시작되어 이미 INTERRUPTED로 끝난 실행이다
         self.ops.update(run_id, status="FAILED", failure=failure, failure_detail=detail, finished_at=self.clock.now())
         return "FAILED"
 

@@ -1,6 +1,6 @@
 """운영 DB: 실행 기록과 잠금. 준비: uv run python -m pipeline.ops"""
 import secrets
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import psycopg
@@ -35,14 +35,15 @@ class Ops:
             if not con.execute("select pg_try_advisory_lock(%s, %s) ok", (LOCK_CLASS, number)).fetchone()["ok"]:
                 yield False
                 return
-            # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
-            con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
-                           where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
             try:
+                # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
+                con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
+                               where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
                 yield True
             finally:
-                # 서버가 끊긴 접속을 정리하는 시점은 정해져 있지 않으므로, 바로 다시 잠글 수 있게 직접 푼다
-                if not con.closed:
+                # 서버가 끊긴 접속을 정리하는 시점은 정해져 있지 않으므로, 바로 다시 잠글 수 있게 직접 푼다.
+                # 그사이 접속이 끊겼다면 DB가 이미 풀었다. 이때의 오류가 실행 결과나 원래 오류를 덮으면 안 된다
+                with suppress(psycopg.Error):
                     con.execute("select pg_advisory_unlock(%s, %s)", (LOCK_CLASS, number))
 
     def start(self, university_id, source, as_of, now, range_from, key_check):

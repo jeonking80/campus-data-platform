@@ -17,12 +17,13 @@ DAY, NEXT = date(2026, 12, 23), date(2026, 12, 24)
 
 
 class FakeEngine:
-    """수집한 행을 모두 유효로 센다. change로 표마다 건수를 바꾼다"""
+    """수집한 행을 모두 유효로 센다. change로 표마다 건수를 바꾼다. meanwhile은 정제하는 동안 일어나는 일이다"""
     def __init__(self, world):
-        self.world, self.requests, self.change, self.error = world, [], {}, None
+        self.world, self.requests, self.change, self.error, self.meanwhile = world, [], {}, None, lambda: None
 
     def __call__(self, requests):
         (q,), self.requests = requests, self.requests + requests
+        self.meanwhile()
         if self.error:
             raise self.error
         tables = {}
@@ -158,6 +159,38 @@ def test_lock_is_free_as_soon_as_it_ends(linked, monkeypatch, error):
         assert left and again
     for con in left:
         con.close()
+
+
+def drop_locks(pg):
+    """잠금을 쥔 접속을 서버에서 끊는다. DB 재시작이나 유휴 접속 정리와 같은 상황이다"""
+    with psycopg.connect(**pg["owner"], autocommit=True) as con:
+        rows = con.execute("""select pg_terminate_backend(pid, 5000) from pg_locks where locktype = 'advisory'
+                              and database = (select oid from pg_database where datname = current_database())""").fetchall()
+    assert rows == [(True,)]
+
+
+def test_lost_lock_connection_keeps_the_result(linked, pg):
+    """정제하는 몇 분 사이에 잠금 접속이 끊겨도, 끝난 실행의 결과와 다음 원천의 실행은 그대로다"""
+    linked.engine.meanwhile = lambda: drop_locks(pg)
+    assert linked.runner.run_day(DAY)["HAKSA"] == "ACCEPTED"
+    assert linked.last("HAKSA")["status"] == linked.last("EMPLOYMENT")["status"] == "ACCEPTED"
+
+
+def test_lost_lock_connection_keeps_the_error(linked, pg):
+    with pytest.raises(ValueError, match="원래 오류"), linked.ops.lock(1, "LMS"):
+        drop_locks(pg)
+        raise ValueError("원래 오류")
+
+
+def test_run_replaced_after_losing_its_lock_is_not_accepted(linked, pg):
+    """잠금을 잃은 사이에 다른 실행이 시작되면, 먼저 하던 실행은 승인되지 않는다"""
+    def replaced():
+        drop_locks(pg)
+        with linked.ops.lock(1, "HAKSA") as other:
+            assert other
+    linked.engine.meanwhile = replaced
+    assert linked.runner.run_source("HAKSA", DAY) == "FAILED"
+    assert linked.last("HAKSA")["failure"] == "INTERRUPTED"
 
 
 def test_approved_by_someone_else_first(linked, lms, monkeypatch):

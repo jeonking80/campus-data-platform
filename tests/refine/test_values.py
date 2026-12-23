@@ -50,7 +50,7 @@ def world(spark, tmp_path_factory):
                                                    job(907, ENROLLED, survey_year="2024"), job(908, ENROLLED, survey_year="2024"), job(ENROLLED, NO, survey_year="2093", work_sido="없는곳")])
     lab.industry = lab.run("INDUSTRY", COMPANY=[company(c.get("기업번호", f"C-{i:04}"), **{k: v for k, v in c.items() if k != "기업번호"}) for i, (c, _) in enumerate(COMPANIES, 1)],
                            COMPANY_ACTIVITY=[activity("C-0001"), activity("C-0001"), activity("C-0001", 활동유형="공동연구"), activity("C-0002", 내용="다른 내용"), activity("C-0002"),
-                                             activity("C-0001", 활동유형="#REF!"), activity("C-9999", 활동유형=f"{NO} 상담"), activity("C-9999")],
+                                             activity("C-0001", 활동유형="#REF!"), activity("C-9999", 활동유형=f"{NO} 상담"), activity("C-9999"), activity("C-9999", 활동유형="n22-01234 상담")],
                            INTERNSHIP=[intern(1, NO, "C-0001", 표준현장실습="예"), intern(2, NO, "C-0001", 연도="2025", 시작일="2026-02-28 00:00:00", 종료일="2026-02-28 00:00:00"),
                                        intern(3, NO, "C-0001", 연도="2026", 시작일="2026-03-01 00:00:00", 종료일="2026-03-01 00:00:00"),
                                        intern(4, NO, "C-0001", 실습번호="#REF!"), intern(5, NO, "C-9999", 실습번호=NO), intern(6, NO, "C-9999")],
@@ -127,7 +127,7 @@ def test_spaces_around_values(world):
 
 def test_advisors_and_industry_rules(world):
     assert world.haksa.reasons("ADVISOR") == {2: "PERIOD_INVALID", 3: "REFERENCE_NOT_FOUND"}
-    assert world.industry.reasons("COMPANY_ACTIVITY") == {2: "DUPLICATE_EXACT", 4: "DUPLICATE_CONFLICT", 5: "DUPLICATE_CONFLICT", 6: "TYPE_INVALID", 7: "COMPANY_NOT_FOUND", 8: "COMPANY_NOT_FOUND"}
+    assert world.industry.reasons("COMPANY_ACTIVITY") == {2: "DUPLICATE_EXACT", 4: "DUPLICATE_CONFLICT", 5: "DUPLICATE_CONFLICT", 6: "TYPE_INVALID", 7: "COMPANY_NOT_FOUND", 8: "COMPANY_NOT_FOUND", 9: "COMPANY_NOT_FOUND"}
     assert world.industry.reasons("INTERNSHIP") == {1: "CODE_UNMAPPED", 4: "TYPE_INVALID", 5: "TYPE_INVALID", 6: "COMPANY_NOT_FOUND"}     # 2월 28일은 2025학년도, 3월 1일은 2026학년도
 
 
@@ -139,6 +139,6 @@ def test_open_keys(world):
     assert {r["row_no"]: r["source_record_id"] for r in world.industry.bad("COMPANY")}[5] is None      # 형식이 틀린 값은 남기지 않는다
     assert {r["row_no"]: r["source_record_id"] for r in world.industry.bad("INTERNSHIP")} == {1: "I-00001", 4: None, 5: None, 6: "I-00006"}
     found = {r["row_no"]: r["source_record_id"] for r in world.industry.bad("COMPANY_ACTIVITY")}
-    assert (found[6], found[7], found[8]) == (None, None, "C-9999|2026-05-01|기술자문")        # 엑셀 오류값과 학번이 든 값
+    assert (found[6], found[7], found[8], found[9]) == (None, None, "C-9999|2026-05-01|기술자문", None)     # 엑셀 오류값, 학번, 다른 대학의 학번
     found, n = {r["row_no"]: r["source_record_id"] for r in world.sido.bad("EMPLOYMENT")}, len(world.names)
     assert (found[n + 6], found[n + 9]) == ("906", None)
