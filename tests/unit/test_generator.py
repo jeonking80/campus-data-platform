@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 import spec_check as spec
-from generator import reference
+from generator import reference, write
 
 ROOT = Path(__file__).resolve().parents[2]
 UNIVS = ("GAON", "NURI")
 # 모든 파일의 해시를 합친 값. 생성기를 일부러 바꿨을 때만 새 값으로 고친다
-ALL_FILES = "081cbd11b1c47fa9ce9592793e447456c51bd7030909ac3135ef35eabb2d40e6"
+ALL_FILES = "809d8640762d60d584661797d79a0d2fc58900df992044a7df2e5a0f63317dfc"
 
 
 @pytest.fixture(scope="session")
@@ -94,6 +94,7 @@ def test_gen03_required_cases(data, univ):
     assert any(r["work_sido"] is None and outcome[r["outcome_code"]] != "EMP_OVERSEAS" for r in jobs)
     assert any(outcome[r["outcome_code"]] == "EMP_OVERSEAS" and spec.SIDO_CODE.get(r["work_sido"]) == spec.LOCAL[univ] for r in jobs)
     days = {(r["survey_year"], r["employed_on"]) for r in jobs}
+    assert any(r["employed_on"] is None for r in jobs)
     assert {("2025", "2025-12-31"), ("2025", "2026-01-01"), ("2026", "2026-12-28")} <= days
     assert any(e["enrolled_on"] > "2026-12-23" for e in t["LMS_ENROLLMENT"]) and any(i["시작일"] > "2026-12-23" for i in t["INTERNSHIP"])
     if univ == "GAON":      # 가온대 학번에는 입학한 학과의 번호가 들어 있어 전과를 데이터로 확인할 수 있다
@@ -107,9 +108,19 @@ def test_gen03_changes(outputs):
         assert {"휴학", "복학", "전과"} <= {c["description"] for c in changes[u]["changes"]}
 
 
-@pytest.mark.parametrize("name", ("CLEAN", "S1", "ERR"))
-def test_gen04_no_real_personal_data(data, name):
-    for t in data[name][0].values():
+@pytest.mark.parametrize("name", ("CLEAN", "S1", "ERR", "DAYS"))
+def test_gen04_no_real_personal_data(outputs, data, name):
+    if name == "DAYS":
+        sets = []
+        for u in UNIVS:
+            folder = outputs[0] / name / u
+            t = spec.read_university(folder, u, databases=("initial/haksa", "initial/lms"))
+            t["STUDENT"] += [e["row"] for e in spec.read_events(folder / "events.jsonl") if e["table"] == "STUDENT" and e["op"] == "upsert"]
+            t["EMPLOYMENT"] = [r for p in sorted(folder.glob("employment/*/employment.csv")) for r in spec.read_csv(p, spec.ENCODING[u])]
+            sets.append(t)
+    else:
+        sets = data[name][0].values()
+    for t in sets:
         for s in t["STUDENT"]:
             assert re.fullmatch(r"000-\d{4}-\d{4}", s["TEL_NO"]) and re.fullmatch(r"[a-z0-9-]+@example\.invalid", s["EMAIL"])
             assert re.fullmatch(r"([가-힣]{3}|Student)\d{4}", s["STDNT_NM"])
@@ -155,7 +166,39 @@ def test_expected_employment_matches_spec(data, checked, name, univ):
     expected = {(y, d): c for y, depts in info["employment"].items() for d, c in depts.items()}
     assert expected.keys() == counted.keys()
     for key, counts in expected.items():
-        assert {k: v for k, v in counts.items() if v and k != "graduate_quarantined"} == dict(counted[key]), key
+        assert {k: v for k, v in counts.items() if v} == dict(counted[key]), key
+    assert info["graduate_quarantined"] == spec.graduate_quarantined(univ, data[name][0][univ], checked[name, univ][0]) == (name == "ERR")
+
+
+@pytest.mark.parametrize("univ", UNIVS)
+@pytest.mark.parametrize("name", ("CLEAN", "S1", "ERR"))
+def test_references(data, name, univ):
+    assert spec.broken_references(data[name][0][univ]) == []
+
+
+@pytest.mark.parametrize("univ", UNIVS)
+def test_spec_check_finds_bad_fields(data, univ, tmp_path):
+    """검산이 빈 필수값, 틀린 형식, 다른 대학의 코드를 실제로 찾는지 확인한다"""
+    other = 1 - UNIVS.index(univ)
+    clean = data["CLEAN"][0][univ]
+    changes = [("INTERNSHIP", "표준현장실습", None, "REQUIRED_MISSING"), ("KPI_TARGET", "산식버전", None, "REQUIRED_MISSING"),
+               ("GRADE", "SCORE", "구십", "TYPE_INVALID"), ("ADVISOR", "START_DT", "2026-02-30", "TYPE_INVALID"),
+               ("LMS_ENROLLMENT", "status", reference.LMS_STATES["COMPLETED"][other], "CODE_UNMAPPED"),
+               ("PROGRAM_PARTICIPATION", "status", reference.LMS_STATES["DROPPED"][other], "CODE_UNMAPPED"),
+               ("INTERNSHIP", "상태", reference.INTERN_STATES["COMPLETED"][other], "CODE_UNMAPPED"),
+               ("COMPANY", "시도", "부산특별자치도", "CODE_UNMAPPED")]
+    tables, expected = {t: list(rows) for t, rows in clean.items()}, {}
+    for i, (table, column, value, reason) in enumerate(changes):
+        tables[table][i] = {**tables[table][i], column: value}
+        expected[table, i + 1] = reason
+    tables["ADVISOR"].append(tables["ADVISOR"][-1])
+    expected["ADVISOR", len(tables["ADVISOR"])] = "DUPLICATE_EXACT"
+    # 엑셀은 파일로 저장했다가 다시 읽는다
+    (tmp_path / "industry").mkdir()
+    (tmp_path / "industry" / "industry.xlsx").write_bytes(write.xlsx_bytes(tables))
+    tables |= spec.read_university(tmp_path, univ, databases=())
+    bad, _ = spec.quarantine(univ, tables)
+    assert {(t, n): reason for t, rows in bad.items() for n, reason in rows.items() if reason != "PARENT_QUARANTINED"} == expected
 
 
 def test_codes_match_design():
@@ -187,7 +230,7 @@ def test_days_match_incremental_rules(outputs, univ):
     events = spec.read_events(folder / univ / "events.jsonl")
     days = [date.fromisoformat(d) for d in info["daily"]]
     for table in ("GRADE", "LMS_ENROLLMENT", "PROGRAM_PARTICIPATION"):
-        states, late = spec.collect_days(initial, events, table, days)
+        states, reads, late = spec.collect_days(initial, events, table, days)
         cases = [c for c in info["changes"] if c["table"] == table]
         for day, state in states.items():
             counts = Counter(s for s, _ in state.values())
@@ -197,7 +240,12 @@ def test_days_match_incremental_rules(outputs, univ):
                 assert actual == c["days"][day], (c["description"], day)
                 if "column" in c:
                     assert float(row[c["column"]]) == c["values"][day], (c["description"], day)
-        assert len(late) == (table == "GRADE")          # 전체 키 대조로만 찾는 행은 '5일 늦게 반영' 1건
+        # 전체 키 대조로만 찾는 행은 5일 늦게 반영된 신규 1건과 정정 1건
+        assert late == {str(c["key"]["GRADE_ID"]) for c in cases if "STA-08" in c["tests"]} and len(late) == (2 if table == "GRADE" else 0)
+        for c in cases:
+            if "STA-04" in c["tests"]:      # 그대로인 격리 행을 매일 다시 읽어야 '새 격리'로 잘못 세는 오류를 찾을 수 있다
+                quarantined = [d for d, state in c["days"].items() if state == "격리"]
+                assert len(quarantined) == 4 and all(str(c["key"]["GRADE_ID"]) in reads[d] for d in quarantined)
 
 
 @pytest.mark.parametrize("univ", UNIVS)

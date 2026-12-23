@@ -323,7 +323,9 @@ class Builder:
                 ("취업일이 조사기준일과 같음", last_year[1], {"employed_on": date(2025, 12, 31)}),
                 ("취업일이 데이터 기준일 뒤", this_year[0], {"employed_on": date(2026, 12, 28)}),
                 ("근무지가 대학 소재지로 적힌 해외취업", this_year[1], {"outcome_code": "EMP_OVERSEAS", "work_sido": SIDO[self.u.sido][0]}),
-                ("근무지가 없는 취업", this_year[2], {"work_sido": None})):
+                ("근무지가 없는 취업", this_year[2], {"work_sido": None}),
+                ("취업일이 없는 취업", this_year[3], {"employed_on": None})):
             r.update(values)
-            r["updated_at"] = max(r["updated_at"], self.moment(rng, r["employed_on"]))
+            if r["employed_on"]:
+                r["updated_at"] = max(r["updated_at"], self.moment(rng, r["employed_on"]))
             self.cases[label].append(r["student_no"])

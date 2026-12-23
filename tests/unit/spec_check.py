@@ -21,6 +21,8 @@ KEYS = {"DEPT": ["DEPT_CD"], "PROFESSOR": ["PROF_NO"], "STUDENT": ["STDNT_NO"], 
         "PROGRAM_PARTICIPATION": ["participation_id"], "EMPLOYMENT": ["student_no", "survey_year"], "COMPANY": ["기업번호"],
         "COMPANY_ACTIVITY": ["기업번호", "활동일", "활동유형"], "INTERNSHIP": ["실습번호"], "KPI_TARGET": ["연도", "지표코드"]}
 OPTIONAL = {"company_name", "work_sido", "employed_on", "END_DT", "GRAD_DT", "completed_at", "협약종료일", "시도", "내용", "기준값", "기준연도", "목표값"}
+DATES = {"GRAD_DT", "START_DT", "END_DT", "UPD_DT", "enrolled_on", "completed_at", "updated_at", "employed_on", "협약시작일", "협약종료일", "활동일", "시작일", "종료일"}
+NUMBERS = {"ENTR_QUOTA", "GRADE_YR", "ENTR_YR", "CREDIT", "YR", "SCORE", "progress_pct", "year", "survey_year", "연도", "산식버전", "목표값", "기준연도", "기준값"}
 STUDENT = {"ADVISOR": "STDNT_NO", "GRADE": "STDNT_NO", "LMS_ENROLLMENT": "student_no", "PROGRAM_PARTICIPATION": "student_no",
            "EMPLOYMENT": "student_no", "INTERNSHIP": "학번"}
 SIDO_CODE = {name: code for code, names in SIDO.items() for name in names}
@@ -51,8 +53,11 @@ def read_university(folder, univ, databases=("haksa", "lms")):
         tables["EMPLOYMENT"] = read_csv(folder / "employment" / "employment.csv", ENCODING[univ])
     book = load_workbook(folder / "industry" / "industry.xlsx", read_only=True)
     for sheet in book:
-        head, *rows = sheet.iter_rows(values_only=True)
-        tables[SHEETS[sheet.title]] = [{k: v.date().isoformat() if isinstance(v, datetime) else None if v is None else str(v) for k, v in zip(head, r)} for r in rows]
+        head = next(sheet.iter_rows(max_row=1, values_only=True))
+        # 열 수를 정하지 않으면 끝의 빈 칸이 잘려, 비어 있는 필수값을 찾지 못한다
+        rows = sheet.iter_rows(min_row=2, max_col=len(head), values_only=True)
+        tables[SHEETS[sheet.title]] = [{k: v.date().isoformat() if isinstance(v, datetime) else None if v is None else str(v) for k, v in zip(head, r, strict=True)}
+                                       for r in rows]
     return tables
 
 
@@ -63,23 +68,35 @@ def is_date(text):
         return False
 
 
+def is_number(text):
+    try:
+        return float(text) == float(text)
+    except ValueError:
+        return False
+
+
 def quarantine(univ, tables):
     """{표: {행 번호: 사유}}와 경고 목록. 행 번호는 1부터"""
     outcome, status = codes(univ, "졸업 후 상태"), codes(univ, "학적 상태")
     bad = {t: {} for t in tables}
+    second = univ == "NURI"
+    lms = {c[second] for c in activity_codes().values()}
+    allowed = {"LMS_ENROLLMENT": ("status", lms), "PROGRAM_PARTICIPATION": ("status", lms), "STUDENT": ("STATUS_CD", status),
+               "EMPLOYMENT": ("outcome_code", outcome), "INTERNSHIP": ("상태", {c[2 + second] for c in activity_codes().values()})}
 
     def field_error(table, r):
         if any(v is None for k, v in r.items() if k not in OPTIONAL):
             return "REQUIRED_MISSING"
         if table == "STUDENT" and status.get(r["STATUS_CD"]) == "GRADUATED" and not r["GRAD_DT"]:
             return "REQUIRED_MISSING"
-        if any(v and k in ("employed_on", "시작일", "종료일", "활동일", "GRAD_DT", "enrolled_on", "협약시작일", "협약종료일") and not is_date(v) for k, v in r.items()):
+        if any(v and (k in DATES and not is_date(v) or k in NUMBERS and not is_number(v)) for k, v in r.items()):
             return "TYPE_INVALID"
         if table == "GRADE" and not 0 <= float(r["SCORE"]) <= 100 or table == "LMS_ENROLLMENT" and not 0 <= float(r["progress_pct"]) <= 100:
             return "RANGE_INVALID"
-        if table == "EMPLOYMENT" and (r["outcome_code"] not in outcome or r["work_sido"] and r["work_sido"] not in SIDO_CODE):
+        if table in allowed and r[allowed[table][0]] not in allowed[table][1]:
             return "CODE_UNMAPPED"
-        if table == "STUDENT" and r["STATUS_CD"] not in status or table == "COMPANY" and r["시도"] and r["시도"] not in SIDO_CODE:
+        place = r.get("work_sido") or r.get("시도")
+        if place and place not in SIDO_CODE:
             return "CODE_UNMAPPED"
 
     # 1~3번 검사: 항목, 코드, 중복
@@ -100,7 +117,9 @@ def quarantine(univ, tables):
                 for n in members:
                     bad[table].setdefault(n, "DUPLICATE_CONFLICT")
             else:
-                order = sorted(members, key=lambda n: (-datetime.fromisoformat(rows[n - 1]["updated_at"]).timestamp(), int(rows[n - 1]["record_id"]), n))
+                order = members             # 취업 등록이 아니면 모든 값이 같아 어느 행을 남겨도 같다
+                if table == "EMPLOYMENT":
+                    order = sorted(members, key=lambda n: (-datetime.fromisoformat(rows[n - 1]["updated_at"]).timestamp(), int(rows[n - 1]["record_id"]), n))
                 bad[table].update({n: "DUPLICATE_EXACT" for n in order[1:]})
     # 4번 검사: 부모가 없거나 격리됨
     parents = {"STUDENT": "STDNT_NO", "COMPANY": "기업번호"}
@@ -169,13 +188,30 @@ def employment_counts(univ, tables, bad, as_of):
     return result
 
 
+def graduate_quarantined(univ, tables, bad):
+    """학적 상태는 졸업이지만 격리된 학생. 졸업연도를 알 수 없을 수 있어 대학 전체로만 센다"""
+    status = codes(univ, "학적 상태")
+    return len({r["STDNT_NO"] for n, r in enumerate(tables["STUDENT"], 1) if n in bad["STUDENT"] and status.get(r["STATUS_CD"]) == "GRADUATED"})
+
+
+def broken_references(tables):
+    """학과, 교수, 교과목, 과정, 프로그램을 잘못 가리키는 값. 이 오류의 격리 사유는 설계서에 아직 없다"""
+    links = (("STUDENT", "DEPT_CD", "DEPT", "DEPT_CD"), ("PROFESSOR", "DEPT_CD", "DEPT", "DEPT_CD"), ("ADVISOR", "PROF_NO", "PROFESSOR", "PROF_NO"),
+             ("GRADE", "COURSE_CD", "COURSE", "COURSE_CD"), ("LMS_ENROLLMENT", "course_id", "LMS_COURSE", "course_id"),
+             ("PROGRAM_PARTICIPATION", "program_id", "PROGRAM", "program_id"))
+    found = [(child, r[column]) for child, column, parent, key in links for known in [{p[key] for p in tables[parent]}]
+             for r in tables[child] if r[column] not in known]
+    flags = (("STUDENT", "FRGN_YN"), ("PROFESSOR", "EMP_YN"), ("INTERNSHIP", "표준현장실습"))
+    return found + [(table, r[column]) for table, column in flags for r in tables[table] if r[column] not in ("Y", "N")]
+
+
 def collect_days(initial, events, table, days):
-    """데이터 설계서 6장의 증분 규칙을 하루씩 적용한다. {날짜: {키: (상태, 행)}}"""
+    """데이터 설계서 6장의 증분 규칙을 하루씩 적용한다. {날짜: {키: (상태, 행)}}, {날짜: 증분으로 읽은 키}, 전체 키 대조로 읽은 키"""
     stamp = "UPD_DT" if table == "GRADE" else "updated_at"
     key_of = KEYS[table][0]
     events = [e for e in events if e["table"] in (table, "STUDENT")]
     source, students = {r[key_of]: r for r in initial[table]}, {r["STDNT_NO"] for r in initial["STUDENT"]}
-    state, last, result, reads = {}, None, {}, Counter()
+    state, last, result, reads, late = {}, None, {}, {}, set()
     for day in days:
         midnight = datetime.combine(day + timedelta(days=1), datetime.min.time())
         while events and datetime.fromisoformat(events[0]["visible_at"]) <= midnight + timedelta(hours=5):
@@ -188,16 +224,17 @@ def collect_days(initial, events, table, days):
                 del source[str(e["key"][key_of])]
         begin = datetime.min if last is None else last - timedelta(days=3)
         changed = {k: r for k, r in source.items() if begin <= datetime.fromisoformat(r[stamp]) < midnight}
+        reads[day.isoformat()] = set(changed)
         if day.weekday() == 6:
             state = {k: v for k, v in state.items() if k in source}
             missed = {k: r for k, r in source.items() if datetime.fromisoformat(r[stamp]) < begin and (k not in state or state[k][1][stamp] != r[stamp])}
             assert not missed.keys() & changed.keys()
-            reads.update({(day, k): 1 for k in missed})
+            late |= missed.keys()
             changed |= missed
         rows = {k: v[1] for k, v in state.items()} | changed
         state = {k: ("격리" if r[STUDENT[table]] not in students or table == "GRADE" and not 0 <= float(r["SCORE"]) <= 100 else "유효", r) for k, r in rows.items()}
         result[day.isoformat()], last = dict(state), midnight
-    return result, reads
+    return result, reads, late
 
 
 def full_table(rows, events, table, day):

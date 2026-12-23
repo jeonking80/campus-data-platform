@@ -18,7 +18,7 @@ class Injector:
         self.students = {s["STDNT_NO"]: s for s in self.t["STUDENT"]}
         local = set(SIDO[self.u.sido])
         self.jobs = [r for r in self.t["EMPLOYMENT"] if r["survey_year"] == YEAR and r["outcome_code"] == self.code("EMP_HEALTH_INS")
-                     and r["work_sido"] in local and r["employed_on"] <= date(2026, 12, 1) and self.students[r["student_no"]]["FRGN_YN"] == "N"]
+                     and r["work_sido"] in local and r["employed_on"] and r["employed_on"] <= date(2026, 12, 1) and self.students[r["student_no"]]["FRGN_YN"] == "N"]
         self.rng.shuffle(self.jobs)
 
     def code(self, outcome):
@@ -46,11 +46,11 @@ class Injector:
     def later(self, row):
         return (datetime.fromisoformat(row["updated_at"]) + timedelta(seconds=2)).isoformat()
 
-    def record(self, test_id, student, description, *quarantine, delta=None, warnings=()):
+    def record(self, test_id, student, description, *quarantine, delta=None, warnings=(), graduate_quarantined=0):
         """quarantine: (표, [행], 사유, 격리할 행 수, 파생 여부)"""
         self.log.append({"id": test_id, "univ": self.u.code, "student": student, "description": description, "year": YEAR,
                          "dept": self.students[student]["DEPT_CD"] if student in self.students else None,
-                         "delta": dict(delta or {}), "quarantine": list(quarantine), "warnings": list(warnings)})
+                         "delta": dict(delta or {}), "graduate_quarantined": graduate_quarantined, "quarantine": list(quarantine), "warnings": list(warnings)})
 
     def finish(self):
         """행 번호는 모든 행을 넣은 뒤에 정해진다. 파일의 머리글을 뺀 순서로 1부터 센다"""
@@ -142,14 +142,15 @@ def all_errors(builder, tables):
     student = x.change("STUDENT", x.students[no], GRAD_DT=None)
     x.record("VAL-16", no, "졸업생의 졸업일이 빔", one("STUDENT", student, "REQUIRED_MISSING"),
              *[(t, rows, "PARENT_QUARANTINED", len(rows), True) for t in children if (rows := [c for c in x.t[t] if c[STUDENT_COLUMN[t]] == no])],
-             delta={"graduates": -1, "employed": -1, "local": -1, "graduate_quarantined": 1})
+             delta={"graduates": -1, "employed": -1, "local": -1}, graduate_quarantined=1)
 
     # 실습 오류는 재학생에게 넣어 참여 여부별 취업률을 바꾸지 않는다
     active = {s["STDNT_NO"] for s in x.t["STUDENT"] if s["STATUS_CD"] == enrolled}
     done = INTERN_STATES["COMPLETED"][x.u.index]
     # 위에서 격리한 학생의 실습이 있는 기업은 피한다. 한 행이 두 가지 이유로 파생 격리되면 어느 오류 때문인지 나눌 수 없다
     taken = {i["기업번호"] for i in x.t["INTERNSHIP"] if i["학번"] == no}
-    dropped = x.rng.choice([c for c in x.t["COMPANY"] if c["기업번호"] not in taken
+    active_companies = {a["기업번호"] for a in x.t["COMPANY_ACTIVITY"]}
+    dropped = x.rng.choice([c for c in x.t["COMPANY"] if c["기업번호"] in active_companies - taken
                             and 3 <= sum(i["기업번호"] == c["기업번호"] for i in x.t["INTERNSHIP"]) <= 12])
 
     def intern(condition):

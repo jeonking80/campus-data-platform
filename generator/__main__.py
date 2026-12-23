@@ -50,7 +50,8 @@ def generate(out, names=SETS, seed=SEED):
             if name != "CLEAN":
                 tables, injections = (inject.scenario_1 if name == "S1" else inject.all_errors)(builder, tables)
             write.write_university(folder / code, tables, builder.u.encoding)
-            info |= {"tables": summarize(tables, injections), "injections": injections, "employment": apply_deltas(truth, injections)}
+            info |= {"tables": summarize(tables, injections), "injections": injections, "employment": apply_deltas(truth, injections),
+                     "graduate_quarantined": sum(i["graduate_quarantined"] for i in injections)}
         write.save(folder / "expected.json", write.json_bytes(expected, indent=1))      # 마지막에 써서, 있으면 완성된 세트다
 
 

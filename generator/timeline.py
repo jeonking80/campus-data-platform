@@ -93,20 +93,22 @@ class Timeline:
             self.start(G, r, None)
             self.put(G, r, visible, updated)
             self.case(tests, G, r, text, states)
-        for tests, text, visible, changed in ((["STA-02"], "점수 정정", at(21, 14), 4),
-                                              (["STA-10"], "일요일 기준일이 지난 뒤, 수집하기 전에 점수 정정", at(21, 1), 4),
-                                              (["STA-13"], "일요일 기준일의 증분 범위 안에서 점수 정정", at(20, 11), 3)):
+        for tests, text, visible, updated, changed in ((["STA-02"], "점수 정정", at(21, 14), None, 4),
+                                              (["STA-10"], "일요일 기준일이 지난 뒤, 수집하기 전에 점수 정정", at(21, 1), None, 4),
+                                              (["STA-13"], "일요일 기준일의 증분 범위 안에서 점수 정정", at(20, 11), None, 3),
+              (["STA-08"], "5일 늦게 반영된 점수 정정. 일요일 전체 키 대조에서 찾음", at(19, 13), at(14, 13), 3)):
             r = self.pick(G, lambda r: r["SCORE"] >= 20)
             old = round(r["SCORE"] - 10, 1)
             self.start(G, r, {"SCORE": old, "GRD": letter(old)})
-            self.put(G, r, visible)
+            self.put(G, r, visible, updated)
             self.case(tests, G, r, text, [V] * 7, column="SCORE", values={d.isoformat(): r["SCORE"] if i >= changed else old for i, d in enumerate(DAYS)})
         r = self.new_row(G, "GRADE_ID")
         self.start(G, r, {})
         self.delete(G, r, at(18, 11))
         self.case(["STA-09"], G, r, "삭제. 일요일 전체 키 대조에서 찾음", [V, V, V, A, A, A, A])
         r = self.pick(G)
-        self.start(G, r, {"SCORE": 120.0})
+        # 첫날의 시각이어야 다음 3일의 증분 범위에 들어가 매일 다시 읽힌다
+        self.start(G, r, {"SCORE": 120.0, "UPD_DT": at(17, 10)})
         self.put(G, r, at(21, 15))
         self.case(["STA-04"], G, r, "처음부터 격리, 나중에 정정", [Q, Q, Q, Q, V, V, V], reason="RANGE_INVALID")
         r = self.pick(G)
@@ -172,7 +174,7 @@ class Timeline:
         E = "EMPLOYMENT"
         code = {name: codes[self.u.index] for name, codes in OUTCOMES.items()}
         jobs = self.rng.sample([r for r in self.final[E] if r["survey_year"] == 2026 and r["outcome_code"] == code["EMP_HEALTH_INS"]
-                                and r["employed_on"] <= date(2026, 12, 1)], 3)
+                                and r["employed_on"] and r["employed_on"] <= date(2026, 12, 1)], 3)
         self.start(E, jobs[0], None)
         self.put(E, jobs[0], at(19, 11))
         self.case(["RUN-01"], E, jobs[0], "신규 취업 등록", [A, A, V, V, V, V, V])

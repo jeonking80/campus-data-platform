@@ -12,7 +12,7 @@ metric_check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(metric_check)
 
 COUNTS = ("graduates", "excluded", "employed", "not_employed", "unknown_unregistered", "unknown_quarantined",
-          "local", "outside", "sido_unknown", "graduate_quarantined")
+          "local", "outside", "sido_unknown")
 
 
 def employment_truth(univ, tables):
