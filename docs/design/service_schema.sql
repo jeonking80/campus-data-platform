@@ -195,6 +195,8 @@ create table svc.metric_value (
   status text not null check (status in ('OK','SUPPRESSED','NOT_COMPUTABLE')),
   numerator numeric, denominator numeric, value numeric,
   target_value numeric, base_year smallint, base_value numeric,      -- 산학협력 엑셀의 '사업목표' 시트에서만 온다
+  target_state text not null default 'NONE' check (target_state in ('NONE','SET','VERSION_MISMATCH')),   -- NONE: 시트에 없는 지표
+  check (target_state = 'SET' or (target_value is null and base_year is null and base_value is null)),
   primary key (release_id, metric_code, formula_version, ref_year, department_key, segment),
   foreign key (release_id, university_id) references svc.release (release_id, university_id) on delete cascade,
   -- 숨긴 값은 서비스 DB에 숫자 자체를 저장하지 않는다.
@@ -367,10 +369,10 @@ end $$;
 -- 산식은 지표 정의서 6장. 화면, 보고서, AI가 모두 이 뷰를 쓴다. security_invoker가 없으면 RLS를 우회한다.
 create view svc.metric_progress with (security_invoker = true) as
 select m.*,
-  case when m.status <> 'OK' then m.status when m.target_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as achievement_status,
+  case when m.target_state = 'NONE' then 'NOT_APPLICABLE' when m.status <> 'OK' then m.status when m.target_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as achievement_status,
   a.achievement_pct,
   case when a.achievement_pct >= 100 then 'ACHIEVED' when a.achievement_pct >= 80 then 'IN_PROGRESS' when a.achievement_pct < 80 then 'AT_RISK' end as achievement_level,
-  case when m.status <> 'OK' then m.status when m.base_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as growth_status,
+  case when m.target_state = 'NONE' then 'NOT_APPLICABLE' when m.status <> 'OK' then m.status when m.base_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as growth_status,
   case when m.status = 'OK' and m.base_value > 0 then round((m.value - m.base_value) * 100 / m.base_value, 1) end as growth_pct,
   case when m.status = 'OK' and m.base_value > 0 then m.value - m.base_value end as growth_diff
 from svc.metric_value m

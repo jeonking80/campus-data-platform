@@ -536,7 +536,7 @@ AI 도구를 사용해 구현했다는 점도 밝힙니다. 문제 정의, 업�
 
 1. `docs/01_data-design.md`: 원천별 테이블, 표준 모델, 코드 매핑, 수집·게시 규칙, 권한 정책
 2. `docs/02_metric-definitions.md`: 취업률·교육·산학협력 지표의 산식과 판정 기준 (버전 1)
-3. `docs/03_test-scenarios.md`: 오류 주입, 재실행, 격리, 권한 시험 목록
+3. [`docs/03_test-scenarios.md`](03_test-scenarios.md): 오류 주입, 재실행, 격리, 권한 시험 목록
 
 ## 참고 자료
 

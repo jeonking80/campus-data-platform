@@ -112,15 +112,17 @@ begin;
     values ('r1-gaon',1,'EMP_RATE',1,2026,'*','OK',60,100,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D1','OK',30,50,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D2','SUPPRESSED',null,null,null);
   -- 달성률·증가율 뷰 확인용. 뒤의 조회 건수에 섞이지 않도록 되돌린다
   savepoint progress;
-  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_value,base_year,base_value) values
-    ('r1-gaon',1,'M1',1,2026,'OK',92.0,90,2025,60), ('r1-gaon',1,'M2',1,2026,'OK',54.0,60,2025,60), ('r1-gaon',1,'M3',1,2026,'OK',179.9,0,2025,200),
-    ('r1-gaon',1,'M4',1,2026,'SUPPRESSED',null,90,2025,60), ('r1-gaon',1,'M5',1,2026,'NOT_COMPUTABLE',null,90,2025,60), ('r1-gaon',1,'M6',1,2026,'OK',1,null,null,null);
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_state,target_value,base_year,base_value) values
+    ('r1-gaon',1,'M1',1,2026,'OK',92.0,'SET',90,2025,60), ('r1-gaon',1,'M2',1,2026,'OK',54.0,'SET',60,2025,60), ('r1-gaon',1,'M3',1,2026,'OK',179.9,'SET',0,2025,200),
+    ('r1-gaon',1,'M4',1,2026,'SUPPRESSED',null,'SET',90,2025,60), ('r1-gaon',1,'M5',1,2026,'NOT_COMPUTABLE',null,'SET',90,2025,60), ('r1-gaon',1,'M6',1,2026,'OK',1,'VERSION_MISMATCH',null,null,null),
+    ('r1-gaon',1,'M7',1,2026,'OK',1,'NONE',null,null,null), ('r1-gaon',1,'M8',1,2026,'SUPPRESSED',null,'NONE',null,null,null);
   set local role app_user;
   select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
   select t.eq('달성률·증가율이 참조 계산과 다른 행', (select count(*) from (values
       ('M1','OK',102.2,'ACHIEVED','OK',53.3,32.0), ('M2','OK',90.0,'IN_PROGRESS','OK',-10.0,-6.0), ('M3','NOT_COMPUTABLE',null,null,'OK',-10.1,-20.1),
       ('M4','SUPPRESSED',null,null,'SUPPRESSED',null,null), ('M5','NOT_COMPUTABLE',null,null,'NOT_COMPUTABLE',null,null),
-      ('M6','NOT_COMPUTABLE',null,null,'NOT_COMPUTABLE',null,null)) e(metric_code, a, b, c, d, f, g)
+      ('M6','NOT_COMPUTABLE',null,null,'NOT_COMPUTABLE',null,null), ('M7','NOT_APPLICABLE',null,null,'NOT_APPLICABLE',null,null),
+      ('M8','NOT_APPLICABLE',null,null,'NOT_APPLICABLE',null,null)) e(metric_code, a, b, c, d, f, g)
     left join svc.metric_progress p using (metric_code)
     where (p.achievement_status, p.achievement_pct, p.achievement_level, p.growth_status, p.growth_pct, p.growth_diff) is distinct from (e.a, e.b, e.c, e.d, e.f, e.g)), 0);
   select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
@@ -128,6 +130,7 @@ begin;
   select t.ctx(1,1,'STUDENT', t.k('s',1,10)) \g /dev/null
   select t.eq('학생에게 달성률 뷰도 보이지 않음', (select count(*) from svc.metric_progress), 0);
   rollback to savepoint progress;
+  select t.fails('시트에 없는 지표에 목표값 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_value) values ('r1-gaon',1,'M9',1,2026,'OK',1,90)$q$, '23514');
   select t.fails('값이 없는 정상 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status) values ('r1-gaon',1,'M9',1,2026,'OK')$q$, '23514');
   select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'D3','SUPPRESSED',3)$q$, '23514');
   insert into svc.pipeline_run values ('run1',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,5,0,now(),now(),null);
