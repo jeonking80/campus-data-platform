@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기는 것까지 됩니다. 게시와 화면은 아직 없습니다.
+현재 **1단계(데이터 핵심)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하는 것까지 됩니다. 화면은 아직 없습니다.
 
 ## 문서
 
@@ -22,7 +22,7 @@
 
 Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하지 않았습니다.
 
-**1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다. 이미 만들었다면 새로 생긴 항목만 더합니다.
+**1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다. 이미 만들었다면 새로 생긴 항목만 더하고, 저장소를 다시 시작해야 하면 알려 줍니다.
 
 ```bash
 uv run python scripts/init_env.py
@@ -117,6 +117,30 @@ uv run python -m pipeline approve 실행번호 --by 이름 --reason "확인한 �
 uv run python -m pipeline reprocess --univ GAON --from 2026-12-19
 ```
 
+### 서비스 DB에 게시하기
+
+처음 한 번 서비스 DB를 준비합니다. 구조가 바뀌었다고 나오면 `--reset`을 붙입니다. 게시한 데이터를 지우고 새로 만듭니다.
+
+```bash
+uv run python -m pipeline.service_db
+```
+
+두 대학을 모두 `run`으로 처리한 뒤 그 기준일을 게시합니다. 두 대학의 데이터를 한 번에 바꾸므로 대학을 고르지 않습니다.
+
+```bash
+uv run python -m pipeline publish --day 2026-12-19
+```
+
+원천 하나라도 승인되지 않은 대학은 직전에 게시한 결과를 그대로 두고 '갱신 실패'와 원천 이름을 남깁니다. 고친 뒤 다시 게시하면 됩니다. 종료 코드는 모두 게시하면 0, 실패한 대학이 있거나 도중에 멈추면 1, 시작하지 않았으면 2입니다. 한 번 게시하면 60초 동안 다시 게시할 수 없습니다.
+
+게시 시험은 작은 표본으로 합니다. `service-db`만 있으면 됩니다. 실제 원천에서 게시까지 이어지는 시험은 `tests/local`에 있습니다.
+
+```bash
+uv run pytest tests/publish -n auto
+```
+
+### 검증 규칙 시험하기
+
 검증 규칙은 작은 표본으로 시험합니다. Java 17과 시험용 PostgreSQL(로컬에서는 위의 `service-db`)이 필요합니다. 전체 데이터는 `tests/local`에서 Glue 이미지로 확인합니다.
 
 ```bash
@@ -140,7 +164,7 @@ uv run pytest tests/metrics -n auto
 위 과정과 관계없이 따로 실행할 수 있습니다.
 
 ```bash
-docker run --rm --network none -v "$PWD/docs/design:/design:ro" -e PG_BIN=/usr/lib/postgresql/17/bin postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 bash /design/run_test.sh
+docker run --rm --network none -v "$PWD/service_db:/service_db:ro" -e PG_BIN=/usr/lib/postgresql/17/bin postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 bash /service_db/run_test.sh
 ```
 
 ```bash

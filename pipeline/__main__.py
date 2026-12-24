@@ -1,6 +1,7 @@
-"""수집, 검증, 정제를 실행한다.
+"""수집, 검증, 정제, 게시를 실행한다.
   uv run python -m pipeline run --univ GAON --day 2026-12-23
   uv run python -m pipeline reprocess --univ GAON --from 2026-12-20
+  uv run python -m pipeline publish --day 2026-12-23
   uv run python -m pipeline approve 20261224T050000-1a2b3c4d --by 운영자 --reason "학과 통합으로 줄어든 것을 확인함"
 """
 import argparse
@@ -11,8 +12,9 @@ import boto3
 import pyarrow.fs
 from botocore.config import Config
 
-from . import ops, settings
+from . import lake, ops, service_db, settings
 from .process import GlueEngine, Processor
+from .publish import Publisher, PublishFailed, PublishRefused
 from .runner import DEPENDS, Runner
 from .sources import KST, Oracle, Postgres
 
@@ -31,6 +33,22 @@ def build(env, univ, engine, inbox=settings.ROOT / ".local" / "inbox"):
     return Runner(univ, records, raw, haksa, lms, inbox, processor, processor.known)
 
 
+def publish(env, univs, records, day):
+    endpoint = f"127.0.0.1:{env.get('S3_PORT', '8333')}"
+    aggregate, detail = (lake.connect(endpoint, env[f"S3_{name}_ACCESS_KEY"], env[f"S3_{name}_SECRET_KEY"]) for name in ("AGGREGATOR", "PUBLISHER"))
+    try:
+        results = Publisher(service_db.publisher(env), records, univs.values(), aggregate, detail).publish(day)
+    except PublishRefused as e:
+        print(e)
+        return 2
+    except PublishFailed as e:
+        print(f"게시가 끝나지 않았습니다: {e}. 같은 명령을 다시 실행하세요. 이미 전환됐다면 60초 뒤에 실행됩니다")
+        return 1
+    for code, failed in results.items():
+        print(f"{univs[code].name}: " + (f"갱신 실패 ({', '.join(failed)}). 직전 게시를 유지합니다" if failed else f"{day} 기준으로 게시했습니다"))
+    return int(any(results.values()))
+
+
 def main():
     univs = settings.universities()
     parser = argparse.ArgumentParser(prog="python -m pipeline")
@@ -43,6 +61,8 @@ def main():
     again = commands.add_parser("reprocess", help="저장된 원본으로 그날부터 마지막 기준일까지 다시 정제한다. 원천은 읽지 않는다")
     again.add_argument("--univ", choices=univs, required=True)
     again.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="다시 정제할 첫 기준일")
+    push = commands.add_parser("publish", help="승인된 결과로 모든 대학의 서비스 DB를 새 기준일로 바꾼다")
+    push.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
     approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
     approve.add_argument("run_id")
     approve.add_argument("--by", required=True)
@@ -54,6 +74,8 @@ def main():
         records.approve(args.run_id, args.by, args.reason, datetime.now(KST))
         print("승인했습니다. run이나 reprocess를 다시 실행하면 이어서 처리합니다.")
         return 0
+    if args.command == "publish":
+        return publish(env, univs, records, args.day)
     univ = univs[args.univ]
     with GlueEngine() as engine:
         runner = build(env, univ, engine)

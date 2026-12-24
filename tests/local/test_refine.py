@@ -17,6 +17,7 @@ import pyarrow.fs
 import pytest
 
 import spec_check as spec
+from campus import raw as unhidden
 from conftest import BUCKETS, ENV, S3_PORT, s3_client
 from generator import load
 from generator.__main__ import generate
@@ -160,12 +161,12 @@ def test_graduate_outcomes_equal_the_answer(world, name, univ):
 
 @pytest.fixture(scope="module")
 def measured(world):
-    """세트와 대학마다 지표. 집계 계정으로 읽는다. calculate는 집계와 독립 검산이 하나라도 다르면 실패한다"""
+    """세트와 대학마다 지표. 숨기기 전의 값이고, 집계와 독립 검산이 하나라도 다르면 실패한다. 집계 계정으로 읽는다"""
     con, found = lake.connect(f"127.0.0.1:{S3_PORT}", ENV["S3_AGGREGATOR_ACCESS_KEY"], ENV["S3_AGGREGATOR_SECRET_KEY"]), {}
     for name in SETS:
         for univ in UNIVS:
             metrics.load(con, f"s3://lake-refined/{world.place}", univ, {s: {"as_of": DAY, "run_id": name} for s in SOURCES})
-            rows = metrics.calculate(con, univ, date.fromisoformat(DAY), world.counts[name, univ]["graduate_quarantined"])
+            rows = unhidden(con, univ, date.fromisoformat(DAY), world.counts[name, univ]["graduate_quarantined"])
             found[name, univ] = {(r["metric_code"], r["ref_year"], r["department_key"], r["segment"]): r for r in rows}
     return found
 

@@ -1,6 +1,7 @@
 # 가온대학교.
 id = 1
 code = "GAON"
+name = "가온대학교"
 employment_encoding = "utf-8"
 sido = "KR-26"
 

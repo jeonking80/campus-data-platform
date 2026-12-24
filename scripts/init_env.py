@@ -8,13 +8,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUCKETS = ("lake-raw", "lake-quarantine", "lake-refined", "lake-pii")
-PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS")
+PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER")
 # 작업마다 필요한 버킷만 허용한다 (데이터 설계서 5장)
 IDENTITIES = {
     "COLLECTOR": ["Read:lake-raw", "List:lake-raw", "Write:lake-raw"],
     "REFINER": ["Read:lake-raw", "List:lake-raw"]
     + [f"{action}:{b}" for b in BUCKETS[1:] for action in ("Read", "List", "Write")],
     "AGGREGATOR": ["Read:lake-refined", "List:lake-refined"],
+    "PUBLISHER": [f"{action}:{b}" for b in BUCKETS[1:] for action in ("Read", "List")],
     "ADMIN": ["Admin"],
 }
 
@@ -24,15 +25,13 @@ def main():
     if env_file.exists() != s3_file.exists():
         sys.exit(".env와 .local/s3.json 중 하나만 있어 바꾸지 않았습니다. 새로 만들려면 데이터 볼륨과 함께 지우세요.")
     if env_file.exists():
-        add_missing(env_file)
+        add_missing(env_file, s3_file)
         return
     env = {f"{name}_PASSWORD": password() for name in PASSWORDS}
     env["STUDENT_KEY_SECRET"] = secrets.token_hex(32)      # 가명 키용. 바꾸면 모든 student_key가 바뀐다
     identities = []
     for name, actions in IDENTITIES.items():
-        access, secret = secrets.token_hex(10), secrets.token_hex(20)
-        env[f"S3_{name}_ACCESS_KEY"], env[f"S3_{name}_SECRET_KEY"] = access, secret
-        identities.append({"name": name.lower(), "credentials": [{"accessKey": access, "secretKey": secret}], "actions": actions})
+        identities.append(identity(name, actions, env))
     s3_file.parent.mkdir(mode=0o700, exist_ok=True)
     s3_file.parent.chmod(0o700)
     write(s3_file, json.dumps({"identities": identities}, indent=2), 0o644)  # 저장소 컨테이너의 일반 사용자가 읽는다
@@ -44,19 +43,34 @@ def password():
     return "A" + secrets.token_hex(16)
 
 
-def add_missing(env_file):
-    """나중에 생긴 계정의 비밀번호를 더한다. 이 비밀번호들은 준비 명령이 DB에 다시 맞춘다"""
+def identity(name, actions, env):
+    """저장소의 접근 키 하나. 값은 env에도 적는다"""
+    access, secret = secrets.token_hex(10), secrets.token_hex(20)
+    env[f"S3_{name}_ACCESS_KEY"], env[f"S3_{name}_SECRET_KEY"] = access, secret
+    return {"name": name.lower(), "credentials": [{"accessKey": access, "secretKey": secret}], "actions": actions}
+
+
+def add_missing(env_file, s3_file):
+    """나중에 생긴 계정의 비밀번호와 접근 키를 더한다. 이 비밀번호들은 준비 명령이 DB에 다시 맞춘다"""
     text = env_file.read_text(encoding="utf-8")
     names = {line.split("=", 1)[0] for line in text.splitlines()}
     missing = [f"{name}_PASSWORD" for name in PASSWORDS if f"{name}_PASSWORD" not in names]
     if any("ADMIN" in name for name in missing):
         sys.exit(".env에 관리자 비밀번호가 없습니다. 데이터 볼륨과 함께 지우고 새로 만드세요.")
-    if missing:
+    added, s3 = {name: password() for name in missing}, json.loads(s3_file.read_text(encoding="utf-8"))
+    keys = [n for n in IDENTITIES if f"S3_{n}_ACCESS_KEY" not in names]
+    if keys:
+        s3["identities"] = [i for i in s3["identities"] if i["name"].upper() not in keys] + [identity(n, IDENTITIES[n], added) for n in keys]
+        # 컨테이너에 연결된 파일이라 새 파일로 바꾸지 않고 내용만 고친다. .env보다 먼저 써야 도중에 멈춰도 다시 실행하면 이어진다
+        s3_file.write_text(json.dumps(s3, indent=2), encoding="utf-8")
+    if added:
         with open(env_file, "a", encoding="utf-8") as f:
             if text and not text.endswith("\n"):
                 f.write("\n")                  # 마지막 줄의 비밀번호에 이어 붙지 않게 한다
-            f.write("".join(f"{name}={password()}\n" for name in missing))
-    print(f"더했습니다: {', '.join(missing)}" if missing else "이미 모두 있어 바꾸지 않았습니다.")
+            f.write("".join(f"{name}={value}\n" for name, value in added.items()))
+    print(f"더했습니다: {', '.join(added)}" if added else "이미 모두 있어 바꾸지 않았습니다.")
+    if keys:
+        print("새 접근 키를 쓰려면 저장소를 다시 시작하세요: docker compose restart storage")
 
 
 def write(path, text, mode):

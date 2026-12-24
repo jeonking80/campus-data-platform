@@ -11,6 +11,12 @@ FEBRUARY = date(2026, 2, 20)            # 졸업연도 2026
 OUTCOME = "student_key varchar, graduation_year integer, department_key varchar, outcome_code varchar, company_name varchar, work_sido_code varchar, employed_on date"
 
 
+def raw(con, univ, as_of, quarantined=0, versions=None):
+    """숨기기 전의 지표. 독립 검산과 하나라도 다르면 Mismatch"""
+    tables = metrics._rows(con)
+    return [r for v, f in (metrics.formulas() if versions is None else versions).items() for r in metrics._calculate(con, tables, univ, as_of, quarantined, v, f)]
+
+
 class Campus:
     def __init__(self, univ="GAON", departments=("010", "050"), industry=True):
         self.univ, self.home, self.rows = univ, rules.load(univ)["sido"], {t: [] for t in metrics.TABLES}
@@ -86,7 +92,7 @@ class Campus:
         return con
 
     def metrics(self, as_of=DAY, quarantined=0, versions=None):
-        rows = metrics.calculate(self.connect(as_of), self.univ, as_of, quarantined, versions)
+        rows = raw(self.connect(as_of), self.univ, as_of, quarantined, versions)
         return Values({(r["formula_version"], r["metric_code"], r["ref_year"], r["department_key"], r["segment"]): r for r in rows})
 
 

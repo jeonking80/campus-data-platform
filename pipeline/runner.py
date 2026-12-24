@@ -139,10 +139,7 @@ class Runner:
         except RefineFailed as e:
             return self._fail(run_id, "ERROR", str(e))
         except Exception as e:
-            # 예외의 문구에는 학번 같은 원래 값이 들어 있을 수 있어 종류, 오류 번호, 위치만 남긴다
-            where = traceback.extract_tb(e.__traceback__)[-1]
-            name = " ".join(filter(None, (type(e).__name__, error_number(e))))
-            return self._fail(run_id, "ERROR", f"{name} ({Path(where.filename).name}:{where.lineno})")
+            return self._fail(run_id, "ERROR", describe(e))
 
     def _findings(self, run_id):
         """운영자가 보고 판단한 내용: 중단 사유, 격리된 졸업자 수, 표마다 격리된 행과 사유"""
@@ -194,18 +191,7 @@ class Runner:
     def unfinished(self, collecting=None):
         """재처리가 도중에 멈춰 옛 결과가 남은 첫 기준일. 없으면 None.
         collecting: 지금 수집하려는 기준일. 그날의 뒤 원천만 옛 결과이면 다시 수집해서 끝낼 수 있으므로 빼고 찾는다"""
-        latest, runs = {}, {(r["as_of"], r["source"]): r for r in self.ops.current(self.univ.id)}
-        stale = set()
-        for (day, source), r in runs.items():
-            # 앞날의 결과가 바뀌었는데 옛 결과를 이어받은 채이다
-            if r["previous_run_id"] != latest.get(source):
-                stale.add(day)
-            latest[source] = r["run_id"]
-            # 앞 원천만 재처리되고 뒤 원천은 옛 학생 명단으로 검사한 결과다. 재수집한 뒤의 실패는 평소의 실패이므로 여기서 막지 않는다
-            parents = [runs[day, p] for p in DEPENDS[source] if (day, p) in runs]
-            if day != collecting and any(p["raw_run_id"] and p["seq"] > r["seq"] for p in parents):
-                stale.add(day)
-        return min(stale, default=None)
+        return min((day for day, _ in stale(self.ops, self.univ.id, collecting)), default=None)
 
     def _bases(self, source, day, accepted):
         """그날 다시 정제할 실행. 승인된 결과가 있으면 뒤의 날짜가 그것을 이어받았다.
@@ -297,6 +283,22 @@ def _raw_id(run):
     return run["raw_run_id"] or run["run_id"]
 
 
-def blocking_failures(results):
-    """그날의 게시를 막는 원천. 산학협력 파일은 거부돼도 마지막으로 승인된 파일을 쓰므로 막지 않는다"""
-    return [s for s, r in results.items() if r in ("FAILED", "BLOCKED", LOCKED) and s != "INDUSTRY"]
+def stale(ops, university_id, collecting=None):
+    """재처리가 끝나지 않아 옛 결과로 남아 있는 {(기준일, 원천)}"""
+    found, latest, runs = set(), {}, {(r["as_of"], r["source"]): r for r in ops.current(university_id)}
+    for (day, source), r in runs.items():
+        # 앞날의 결과가 바뀌었는데 옛 결과를 이어받은 채이다
+        if r["previous_run_id"] != latest.get(source):
+            found.add((day, source))
+        latest[source] = r["run_id"]
+        # 앞 원천만 재처리되고 뒤 원천은 옛 학생 명단으로 검사한 결과다. 재수집한 뒤의 실패는 평소의 실패이므로 여기서 막지 않는다
+        parents = [runs[day, p] for p in DEPENDS[source] if (day, p) in runs]
+        if day != collecting and any(p["raw_run_id"] and p["seq"] > r["seq"] for p in parents):
+            found.add((day, source))
+    return found
+
+
+def describe(e):
+    """기록에 남길 예외. 예외의 문구에는 학번 같은 원래 값이 들어 있을 수 있어 종류, 오류 번호, 위치만 적는다"""
+    where = traceback.extract_tb(e.__traceback__)[-1]
+    return f"{' '.join(filter(None, (type(e).__name__, error_number(e))))} ({Path(where.filename).name}:{where.lineno})"

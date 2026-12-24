@@ -16,12 +16,10 @@ psql -X -q -h "$WORK" -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 create role migrator  login nosuperuser bypassrls;   -- Neon의 기본 소유자와 같은 조건
 create database svc owner migrator;
 SQL
-# 시험용 비밀번호는 실행할 때마다 새로 만들고 저장하지 않는다
-export PUBLISHER_PASSWORD="$(head -c 18 /dev/urandom | base64)" APP_USER_PASSWORD="$(head -c 18 /dev/urandom | base64)"
-psql -X -q -h "$WORK" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$HERE/service_roles.sql"
-psql_as migrator -f "$HERE/service_schema.sql"
+for _ in 1 2; do psql -X -q -h "$WORK" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$HERE/roles.sql"; done   # 두 번 실행해도 된다
+psql_as migrator -v ON_ERROR_STOP=1 -f "$HERE/schema.sql"
 psql_as postgres -At -c "select version()"
-psql_as postgres -f "$HERE/service_schema_test.sql" 2>&1 | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR):  /\1 /; s/^NOTICE //' | grep -v '^$'
+psql_as postgres -f "$HERE/schema_test.sql" 2>&1 | sed -E 's/^psql:[^ ]+ (NOTICE|ERROR):  /\1 /; s/^NOTICE //' | grep -v '^$'
 
 echo '── 조회 중 슬롯 비우기: 2초 안에 잠금을 얻지 못하면 포기'
 psql_as app_user -c "begin; select count(*) from svc.student; select pg_sleep(5); commit" >/dev/null 2>&1 &

@@ -1,4 +1,4 @@
-"""집계 SQL의 시험. 모든 계산은 독립 검산과 비교하는 calculate를 거친다 (MET-02, 04~08, 20~29)"""
+"""집계 SQL의 시험. 모든 계산은 독립 검산과 비교하는 raw를 거친다 (MET-02, 04~08, 20~29)"""
 import random
 from datetime import date, timedelta
 from decimal import Decimal
@@ -6,7 +6,7 @@ from decimal import Decimal
 import duckdb
 import pytest
 
-from campus import DAY, FEBRUARY, Campus
+from campus import DAY, FEBRUARY, Campus, raw
 from generator.reference import UNIVERSITIES
 from pipeline import metrics
 from pipeline.gate import Mismatch
@@ -315,7 +315,7 @@ def random_campus(seed):
 
 @pytest.mark.parametrize("block", range(4))
 def test_met03_random_campuses(block):
-    """calculate는 집계와 검산이 다르면 Mismatch를 낸다. 전체 데이터는 tests/local에서 비교한다"""
+    """raw는 집계와 검산이 다르면 Mismatch를 낸다. 전체 데이터는 tests/local에서 비교한다"""
     states = set()
     for seed in range(block * 40, block * 40 + 40):
         c, as_of = random_campus(seed)
@@ -329,24 +329,24 @@ def test_met03_random_campuses(block):
 
 def test_compare_finds_extra_missing_and_repeated_rows(hundred):
     con = hundred.connect()
-    rows, checked = metrics.calculate(con, "GAON", DAY, 0), metrics.audit(metrics._rows(con), "GAON", BUSAN, DAY, metrics.formulas()[1])
+    rows, checked = raw(con, "GAON", DAY, 0), metrics.audit(metrics._rows(con), "GAON", BUSAN, DAY, metrics.formulas()[1])
     checked[metrics.QUARANTINED_GRADUATES] = ("OK", 0, None, 0)
-    metrics.compare(rows, checked)
+    metrics._compare(rows, checked)
     key = ("LOCAL_EMP_COUNT", 2026, "*", "*")
     one = next(r for r in rows if r["metric_code"] == key[0])
     for wrong_rows, wrong_checked in ((rows, {k: v for k, v in checked.items() if k != key}), ([r for r in rows if r is not one], checked),
                                       ([{**r, "value": 31} if r is one else r for r in rows], checked)):
         with pytest.raises(Mismatch, match="지표 1개가 검산과 다릅니다.*LOCAL_EMP_COUNT/2026"):
-            metrics.compare(wrong_rows, wrong_checked)
+            metrics._compare(wrong_rows, wrong_checked)
     with pytest.raises(Mismatch, match="둘 이상"):
-        metrics.compare([*rows, one], checked)
+        metrics._compare([*rows, one], checked)
     # 빠진 행 하나와 겹친 행 하나가 서로 가려 주지 않는다
     quarantined = next(r for r in rows if r["metric_code"] == "GRAD_QUARANTINED_COUNT")
     with pytest.raises(Mismatch, match="둘 이상"):
-        metrics.compare([{**one, "value": 99}, *(r for r in rows if r is not quarantined)], checked)
+        metrics._compare([{**one, "value": 99}, *(r for r in rows if r is not quarantined)], checked)
     for wrong in ({"value": 999}, {"ref_year": 2026}):
         with pytest.raises(Mismatch, match="GRAD_QUARANTINED_COUNT"):
-            metrics.compare([{**r, **wrong} if r is quarantined else r for r in rows], checked)
+            metrics._compare([{**r, **wrong} if r is quarantined else r for r in rows], checked)
 
 
 def test_quarantine_mark_on_a_valid_registration_is_caught():
@@ -356,7 +356,7 @@ def test_quarantine_mark_on_a_valid_registration_is_caught():
     con = c.connect()
     con.execute("update graduate_outcome set outcome_code = 'UNKNOWN_QUARANTINED', work_sido_code = null")
     with pytest.raises(Mismatch, match="EMP_RATE/2026"):
-        metrics.calculate(con, "GAON", DAY, 0)
+        raw(con, "GAON", DAY, 0)
 
 
 def test_formula_without_departments_and_no_formula():
@@ -377,7 +377,17 @@ def test_load_reads_only_the_given_run(tmp_path, hundred):
     con = duckdb.connect()
     runs = {s: {"as_of": DAY.isoformat(), "run_id": "r1"} for s in DEPENDS}
     metrics.load(con, f"{tmp_path}/", "GAON", runs)
-    full = metrics.calculate(con, "GAON", DAY, 0)
+    full = raw(con, "GAON", DAY, 0)
     assert next(r for r in full if r["metric_code"] == "EMP_RATE" and r["department_key"] == r["segment"] == "*")["denominator"] == 80
     metrics.load(con, f"{tmp_path}/", "GAON", {s: r for s, r in runs.items() if s != "INDUSTRY"})
-    assert not [r for r in metrics.calculate(con, "GAON", DAY, 0) if r["metric_code"] == "COMPANY_COUNT"]
+    assert not [r for r in raw(con, "GAON", DAY, 0) if r["metric_code"] == "COMPANY_COUNT"]
+
+
+def test_dollar_in_a_comment_is_not_a_parameter():
+    assert not [s for s in (metrics.FACTS, metrics.METRICS, metrics.HIDDEN) if "--" in s] and "$이름" in (metrics.HERE / "facts.sql").read_text(encoding="utf-8")
+
+
+def test_tables_are_read_once_for_all_formulas(hundred, monkeypatch):
+    seen, read, one = [], metrics._rows, metrics.formulas()[1]
+    monkeypatch.setattr(metrics, "_rows", lambda con: seen.append(1) or read(con))
+    assert {r["formula_version"] for r in metrics.public(hundred.connect(), "GAON", DAY, 0, {1: one, 2: one})} == {1, 2} and seen == [1]

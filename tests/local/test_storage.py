@@ -4,8 +4,8 @@ import pytest
 from conftest import BUCKETS, error_code, s3_client
 
 pytestmark = pytest.mark.local
-READ = {"COLLECTOR": {"lake-raw"}, "REFINER": set(BUCKETS), "AGGREGATOR": {"lake-refined"}}
-WRITE = {"COLLECTOR": {"lake-raw"}, "REFINER": set(BUCKETS) - {"lake-raw"}, "AGGREGATOR": set()}
+READ = {"COLLECTOR": {"lake-raw"}, "REFINER": set(BUCKETS), "AGGREGATOR": {"lake-refined"}, "PUBLISHER": set(BUCKETS) - {"lake-raw"}}
+WRITE = {"COLLECTOR": {"lake-raw"}, "REFINER": set(BUCKETS) - {"lake-raw"}, "AGGREGATOR": set(), "PUBLISHER": set()}
 
 
 @pytest.mark.parametrize("identity", READ)

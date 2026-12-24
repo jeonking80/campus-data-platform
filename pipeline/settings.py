@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 class University:
     id: int
     code: str
+    name: str
+    sido: str                   # 소재지의 시·도 코드
     employment_encoding: str
 
     # 원천 DB에서 대학마다 따로 쓰는 스키마와 읽기 전용 계정

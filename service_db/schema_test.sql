@@ -166,11 +166,11 @@ select t.fails('게시 계정이 전환 시각을 직접 수정 거부', 'update
 select t.fails('비어 있는 슬롯으로 전환 거부', $q$select svc.switch_active_slot('a')$q$, 'P0001');
 select t.fails('같은 슬롯으로 전환 거부', $q$select svc.switch_active_slot('b')$q$, 'P0001');
 begin; select t.ctx(1,null,null) \g /dev/null
-  insert into svc.quarantine_item values ('run1',1,'EMPLOYMENT',7,'5501',null,'DUPLICATE_EXACT'), ('run1',1,'STUDENT',7,null,'STATUS','CODE_UNMAPPED');
-  select t.fails('격리 목록에 학번을 키로 저장 거부', $q$insert into svc.quarantine_item values ('run1',1,'STUDENT',8,'2022010123',null,'CODE_UNMAPPED')$q$, '23514');
+  insert into svc.quarantine_item values ('run1',1,'EMPLOYMENT','run0',7,'5501',null,'DUPLICATE_EXACT'), ('run1',1,'EMPLOYMENT','run1',7,'5502',null,'DUPLICATE_EXACT'), ('run1',1,'STUDENT','run1',7,null,'STATUS','CODE_UNMAPPED');
+  select t.fails('격리 목록에 학번을 키로 저장 거부', $q$insert into svc.quarantine_item values ('run1',1,'STUDENT','run1',8,'2022010123',null,'CODE_UNMAPPED')$q$, '23514');
   select t.ctx(2,null,null) \g /dev/null
   select t.fails('다른 대학의 게시 참조 거부(외래키)', $q$update svc.published_university set release_id='r1-gaon'$q$, '23503');
-  select t.fails('다른 대학의 실행에 격리 기록 거부(외래키)', $q$insert into svc.quarantine_item values ('run1',2,'EMPLOYMENT',9,null,null,'X')$q$, '23503');
+  select t.fails('다른 대학의 실행에 격리 기록 거부(외래키)', $q$insert into svc.quarantine_item values ('run1',2,'EMPLOYMENT','run1',9,null,null,'X')$q$, '23503');
   select t.fails('실패 원천 없는 실패 상태 거부', $q$update svc.published_university set last_attempt_status='FAILED'$q$, '23514');
 commit;
 

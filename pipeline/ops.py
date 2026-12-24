@@ -159,6 +159,15 @@ class Ops:
             return con.execute("""select distinct on (as_of, source) as_of, source, seq, run_id, previous_run_id, raw_run_id from pipeline_run
                                   where university_id = %s and status = 'ACCEPTED' order by as_of, source, seq desc""", (university_id,)).fetchall()
 
+    def history(self, university_id, after, until):
+        """after 뒤부터 until까지 끝난 실행과 표를 합친 건수. 실행한 순서. 검증까지 가지 못한 실행의 건수는 비어 있다"""
+        with self._connect() as con:
+            return con.execute("""select r.run_id, r.source, r.as_of, r.status, r.failure, r.started_at, r.finished_at, sum(c.read)::int read_count, sum(c.loaded)::int loaded_count,
+                                    sum(c.cause + c.derived)::int quarantined_count, sum(c.reread)::int reread_count
+                                  from pipeline_run r left join pipeline_table_count c using (run_id)
+                                  where university_id = %s and as_of > %s and as_of <= %s and status <> 'RUNNING' group by r.run_id order by r.seq""",
+                               (university_id, after, until)).fetchall()
+
     def accepted(self, university_id, source, before=None, all_keys=False):
         """가장 최근 기준일의 승인된 실행. before를 주면 그 기준일보다 앞에서 찾는다.
         all_keys는 원천의 모든 행을 확인한 실행만 찾는다. 전체 키 대조를 했거나, 범위의 시작이 없는 최초 실행이다"""

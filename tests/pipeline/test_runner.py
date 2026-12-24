@@ -10,7 +10,8 @@ import pytest
 
 from harness import ROWS, World, employment_csv, enroll, kst, put_employment, put_industry, workbook
 from pipeline import ops as ops_module
-from pipeline.runner import DEPENDS, blocking_failures
+from pipeline.publish import choose
+from pipeline.runner import DEPENDS
 from pipeline.sources import SOURCES, Postgres, SourceUnavailable
 
 DAY = date(2026, 12, 23)
@@ -84,11 +85,11 @@ def test_col13_haksa_failure_stops_the_rest(world):
     put_employment(world, employment_csv(ROWS))
     world.haksa.failures = 99
     first = world.runner.run_day(DAY)
-    assert first == {"HAKSA": "FAILED", **{s: "NOT_STARTED" for s in DEPENDS if s != "HAKSA"}} and blocking_failures(first) == ["HAKSA"]
+    assert first == {"HAKSA": "FAILED", **{s: "NOT_STARTED" for s in DEPENDS if s != "HAKSA"}} and choose(world.ops, 1, DAY) == ({}, ["HAKSA"])
     assert all(world.last(s) is None for s in DEPENDS if s != "HAKSA")
     world.haksa.failures = 0
     second = world.runner.run_day(DAY)
-    assert second == {**{s: "ACCEPTED" for s in DEPENDS}, "INDUSTRY": "NO_NEW_FILE"} and blocking_failures(second) == []
+    assert second == {**{s: "ACCEPTED" for s in DEPENDS}, "INDUSTRY": "NO_NEW_FILE"} and choose(world.ops, 1, DAY)[1] == []
 
 
 def test_col14_lms_failure_stops_only_enrollment(world):
@@ -96,7 +97,7 @@ def test_col14_lms_failure_stops_only_enrollment(world):
     world.verdict["LMS"] = RuntimeError()
     first = world.runner.run_day(DAY)
     assert first == {"HAKSA": "ACCEPTED", "HAKSA_GRADE": "ACCEPTED", "LMS": "FAILED", "LMS_ENROLL": "NOT_STARTED", "EMPLOYMENT": "ACCEPTED", "INDUSTRY": "NO_NEW_FILE"}
-    assert blocking_failures(first) == ["LMS"]
+    assert choose(world.ops, 1, DAY)[1] == ["LMS"]
     world.verdict.clear()
     done = len(world.processed)
     world.runner.run_day(DAY)

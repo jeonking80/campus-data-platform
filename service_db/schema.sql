@@ -1,7 +1,5 @@
--- 서비스 DB 구조 초안 (설계 검증용). 설명은 ../01_data-design.md
--- 실행 계정: migrator. publisher와 app_user는 service_roles.sql로 먼저 만든다.
--- 1단계에서 정식 마이그레이션 파일로 옮긴다.
-\set ON_ERROR_STOP on
+-- 서비스 DB 구조. 설명은 docs/01_data-design.md 10장. psql과 pipeline/service_db.py가 함께 쓰므로 표준 SQL만 적는다.
+-- 실행 계정: migrator. publisher와 app_user는 roles.sql로 먼저 만든다.
 
 create schema svc;
 grant usage on schema svc to app_user, publisher;
@@ -171,6 +169,8 @@ create table svc.release (
   university_id int not null references svc.university,
   as_of_date    date not null,
   published_at  timestamptz not null default now(),
+  run_ids       text[] not null default '{}',            -- 이 게시에 쓴 파이프라인 실행
+  industry_received_at timestamptz,                      -- 이 게시에 쓴 산학협력 엑셀을 받은 시각. NULL: 승인된 파일이 없음
   -- 같은 기준일을 다시 게시할 때 새 행을 넣고 옛 행을 지울 수 있도록 커밋 시점에 검사한다.
   unique (university_id, as_of_date) deferrable initially deferred,
   unique (release_id, university_id)
@@ -218,9 +218,10 @@ create table svc.pipeline_run (
     and read_count = valid_count + quarantined_count + reread_count))
 );
 create table svc.quarantine_item (                     -- 원본 값은 저장하지 않는다
-  run_id text not null, university_id int not null, source_table text not null, row_no int not null,
+  run_id text not null, university_id int not null, source_table text not null,
+  raw_run_id text not null, row_no int not null,       -- 행을 읽은 실행과 원본의 행 번호. 어제부터 격리 중인 행은 읽은 실행이 run_id보다 앞선다
   source_record_id text, column_name text, reason_code text not null, is_derived boolean not null default false,
-  primary key (run_id, source_table, row_no),
+  primary key (run_id, source_table, raw_run_id, row_no),
   foreign key (run_id, university_id) references svc.pipeline_run (run_id, university_id) on delete cascade,
   -- 원천 키가 학번이나 교번인 테이블은 키를 남기지 않는다. 개인과 무관한 번호를 쓰는 테이블만 허용한다.
   check (source_record_id is null or source_table in ('DEPT','COURSE','GRADE','LMS_COURSE','LMS_ENROLLMENT','PROGRAM',
@@ -336,18 +337,29 @@ language sql stable security definer set search_path = '' as $$
   select c.issuer, c.university_id, c.client_id from svc.sso_config c where c.issuer = p_issuer $$;
 
 -- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
+-- 앱의 조회는 RLS 조건 때문에 두 슬롯의 파티션을 모두 잠근다. 여러 표를 쥔 채 기다리면 조회와 서로 기다리는 교착이 생겨 조회가 오류로 끝날 수 있다.
+-- 그래서 한 표라도 쓰는 중이면 쥔 것을 모두 놓고 다시 시도하며, 2초 안에 얻지 못하면 포기한다(55P03).
 create function svc.reset_inactive_slot() returns text
 language plpgsql security definer set search_path = '' set lock_timeout = '2s' as $$
-declare st svc.published_state; target text; list text;
+declare st svc.published_state; target text; list text; deadline timestamptz := clock_timestamp() + interval '2 seconds';
 begin
   select * into strict st from svc.published_state for update;
   if clock_timestamp() < st.switched_at + st.min_gap then
     raise exception '전환 후 % 이 지나지 않아 슬롯을 비울 수 없습니다', st.min_gap;
   end if;
   target := case st.active_slot when 'a' then 'b' else 'a' end;
-  select string_agg(format('svc.%I', c.relname||'_'||target), ', ') into list
+  select string_agg(format('only svc.%I', c.relname||'_'||target), ', ' order by c.relname) into list
     from pg_catalog.pg_class c where c.relnamespace = 'svc'::regnamespace and c.relkind = 'p';
-  execute 'truncate only ' || replace(list, ', ', ', only ');
+  loop
+    begin
+      execute 'lock table ' || list || ' in access exclusive mode nowait';
+      exit;
+    exception when lock_not_available then
+      if clock_timestamp() > deadline then raise; end if;
+    end;
+    perform pg_sleep(0.02);
+  end loop;
+  execute 'truncate ' || list;
   return target;
 end $$;
 

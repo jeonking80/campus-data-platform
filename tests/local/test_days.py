@@ -33,7 +33,7 @@ GOOD = {s: "ACCEPTED" for s in DEPENDS}
 class School:
     def __init__(self, univ, data, ops_db, place, filesystem, inbox):  # noqa: F811
         self.univ, self.data, self.ops, self.inbox, self.fs, self.today = settings.universities()[univ], data / "DAYS", ops_db, inbox, filesystem, DAYS[0]
-        self.name, self.prefix, self.engine = f"TEST_{univ}", f"{place}days-{univ}/", GlueEngine(f"{place}days-{univ}/")
+        self.name, self.prefix, self.engine = f"TEST_{univ}", f"{place}days/", GlueEngine(f"{place}days/")
         self.answer = json.loads((self.data / "expected.json").read_text(encoding="utf-8"))["universities"][univ]
         with psycopg.connect(**ops_db.login) as con:
             con.execute("delete from pipeline_run where university_id = %s", (self.univ.id,))

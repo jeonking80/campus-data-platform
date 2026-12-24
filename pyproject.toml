@@ -19,7 +19,7 @@ spark = ["pyspark==3.5.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "tests/unit", "tests/refine", "tests/pipeline", "tests/metrics"]
+pythonpath = [".", "tests/unit", "tests/refine", "tests/pipeline", "tests/metrics", "tests/publish"]
 markers = ["local: 로컬 Docker가 필요한 시험"]
 
 [tool.uv]
