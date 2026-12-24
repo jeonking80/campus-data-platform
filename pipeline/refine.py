@@ -21,7 +21,7 @@ ERROR = "struct<reason:string,column:string>"
 
 
 def refine(spark, lake, secret, request):
-    """request: {univ, source, as_of, run_id, raw, key_check, previous, parents}. raw는 원본을 저장한 실행이고 재처리이면 run_id와 다르다. lake(버킷, 경로)는 주소를 돌려준다.
+    """request: {univ, source, as_of, run_id, raw, key_check, previous, parents}. raw는 원본을 저장한 실행이고 재처리이면 run_id와 다르다. full이면 그 원본이 원천의 전부이다. lake(버킷, 경로)는 주소를 돌려준다.
     previous는 직전 승인 실행, parents는 {원천: 같은 기준일의 승인된 실행}. 돌려주는 값은 건수뿐이다"""
     return Refinery(spark, lake, secret, request).run()
 
@@ -84,8 +84,9 @@ class Refinery:
         raw = self.raw(name)
         today = raw.select(F.struct(*[F.col(f"`{c}`") for c in columns]).alias("r"), F.lit(self.q["raw"]["run_id"]).alias("run_id"), F.col("_row_no").alias("row_no")).localCheckpoint()
         read = today.count()
-        if not rule.modified or not self.q["previous"]:
-            return today.withColumn("origin", F.lit(INPUT)), None if rule.modified else ALL, read
+        if self.q["full"]:
+            # 증분 원천도 첫 실행은 전부 읽는다. 나중에 앞날의 상태가 생겨도, 여기에 없는 행은 그날 이미 지워진 것이다
+            return today.withColumn("origin", F.lit(INPUT)), ALL, read
         key = f"r.{rule.keys[0]}"
         before = self.read("lake-pii", f"state/{name}", self.q["previous"]).select(
             F.struct(*[F.col(f"`{c}`") for c in columns]).alias("r"), F.col("_run_id").alias("run_id"), F.col("_row_no").alias("row_no"))
@@ -268,6 +269,8 @@ class Refinery:
         sums = {"loaded": new & good, "cause": new & ~good & ~derived, "derived": new & derived, "reread": F.col("origin") == REREAD,
                 "warnings": F.col("warning").isNotNull(), "valid_rows": good}
         sums = {n: rows_where(c) for n, c in sums.items()}
+        bad = F.xxhash64(F.coalesce("row_key", F.col("row_no").cast("string")), "reason", "column")
+        sums["quarantine_digest"] = F.coalesce(F.sum(F.when(~good, bad).cast("decimal(38,0)")), F.lit(0)).cast("string")
         if name == "STUDENT":
             # 똑같은 중복은 1행이 유효로 남으므로 빠진 졸업자가 아니다
             graduated = ~good & (F.col("reason") != "DUPLICATE_EXACT") & (F.col("v.status_code") == "GRADUATED")

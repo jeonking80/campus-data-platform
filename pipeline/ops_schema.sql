@@ -55,3 +55,5 @@ create table if not exists pipeline_table_count (
   check (valid = previous_valid + new_valid - deleted_valid - valid_to_quarantined + quarantined_to_valid),
   check (quarantined = previous_quarantined + new_quarantined + valid_to_quarantined - quarantined_to_valid - deleted_quarantined)
 );
+-- 격리된 행과 사유의 요약. 승인을 이어받을 때 건수뿐 아니라 같은 행이 같은 사유로 격리됐는지 비교한다
+alter table pipeline_table_count add column if not exists quarantine_digest text;

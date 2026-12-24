@@ -16,6 +16,10 @@ NAME = "pipeline_ops"
 LOCK_CLASS = 20261       # 다른 용도의 권고 잠금과 겹치지 않게 하는 번호
 
 
+def _university(university_id):
+    return university_id * 100 + 99     # 원천의 번호는 00부터 매긴다
+
+
 class AlreadyFinished(RuntimeError):
     """이미 끝난 실행이라 고칠 수 없음"""
 
@@ -36,24 +40,40 @@ class Ops:
             return con.execute(query, params).fetchone()
 
     @contextmanager
-    def lock(self, university_id, source):
-        """대학과 원천 단위의 잠금. 기준일이 달라도 하나만 실행한다. 실행 중인 것이 없으면 잠금을 쥔 접속을, 있으면 None을 준다.
+    def _hold(self, *locks):
+        """권고 잠금 (번호, 함께 쥘 수 있는지)을 차례로 얻어, 쥔 접속을 준다. 하나라도 얻지 못하면 None.
         접속이 끊기면 DB가 잠금을 풀기 때문에, 프로그램이 죽어도 잠긴 채 남지 않는다"""
         with self._connect() as con:
-            number = university_id * 100 + list(SOURCES).index(source)
-            if not con.execute("select pg_try_advisory_lock(%s, %s) ok", (LOCK_CLASS, number)).fetchone()["ok"]:
-                yield None
-                return
+            held = []
             try:
-                # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
-                con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
-                               where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
-                yield con
+                for number, shared in locks:
+                    kind = "_shared" if shared else ""
+                    if not con.execute(f"select pg_try_advisory_lock{kind}(%s, %s) ok", (LOCK_CLASS, number)).fetchone()["ok"]:
+                        break
+                    held.append((number, kind))
+                yield con if len(held) == len(locks) else None
             finally:
                 # 서버가 끊긴 접속을 정리하는 시점은 정해져 있지 않으므로, 바로 다시 잠글 수 있게 직접 푼다.
                 # 그사이 접속이 끊겼다면 DB가 이미 풀었다. 이때의 오류가 실행 결과나 원래 오류를 덮으면 안 된다
                 with suppress(psycopg.Error):
-                    con.execute("select pg_advisory_unlock(%s, %s)", (LOCK_CLASS, number))
+                    for number, kind in held:
+                        con.execute(f"select pg_advisory_unlock{kind}(%s, %s)", (LOCK_CLASS, number))
+
+    def university(self, university_id, alone=False):
+        """대학 단위의 잠금. 수집은 함께 쥐고 재처리는 혼자 쥔다. 재처리하는 동안 새 상태가 옛 상태 위에 쌓이는 것을 막는다"""
+        return self._hold((_university(university_id), not alone))
+
+    @contextmanager
+    def lock(self, university_id, source, collecting=False):
+        """대학과 원천 단위의 잠금. 기준일이 달라도 하나만 실행한다. 실행 중인 것이 없으면 잠금을 쥔 접속을, 있으면 None을 준다.
+        collecting이면 대학의 잠금도 같은 접속으로 함께 쥔다. 재처리 중이면 얻지 못한다"""
+        locks = [(_university(university_id), True)] if collecting else []
+        with self._hold(*locks, (university_id * 100 + list(SOURCES).index(source), False)) as con:
+            if con:
+                # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
+                con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
+                               where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
+            yield con
 
     def start(self, lock, university_id, source, as_of, now, previous, **values):
         """잠금을 쥔 접속으로 기록한다. 준비하는 사이에 잠금을 잃었으면 시작하지 않는다"""
@@ -83,12 +103,12 @@ class Ops:
 
     def save_result(self, run_id, tables, **values):
         """검증 결과와 표마다 센 건수를 함께 남긴다. 그사이 중단된 실행이면 아무것도 남기지 않는다"""
-        names = ("run_id", "table_name", *COUNTS)
+        names = ("run_id", "table_name", *COUNTS, "quarantine_digest")
         query = sql.SQL("insert into pipeline_table_count ({}) values ({})").format(
             sql.SQL(", ").join(map(sql.Identifier, names)), sql.SQL(", ").join(sql.Placeholder() * len(names)))
         with self._connect() as con, con.transaction(), con.cursor() as cur:
             self._update(con, run_id, values)
-            cur.executemany(query, [(run_id, table, *(c[n] for n in COUNTS)) for table, c in tables.items()])
+            cur.executemany(query, [(run_id, table, *(c[n] for n in names[2:])) for table, c in tables.items()])
 
     def counts(self, run_id):
         with self._connect() as con:
@@ -136,7 +156,7 @@ class Ops:
     def current(self, university_id):
         """기준일과 원천마다 지금 유효한 실행. 날짜순"""
         with self._connect() as con:
-            return con.execute("""select distinct on (as_of, source) as_of, source, seq, run_id, previous_run_id from pipeline_run
+            return con.execute("""select distinct on (as_of, source) as_of, source, seq, run_id, previous_run_id, raw_run_id from pipeline_run
                                   where university_id = %s and status = 'ACCEPTED' order by as_of, source, seq desc""", (university_id,)).fetchall()
 
     def accepted(self, university_id, source, before=None, all_keys=False):

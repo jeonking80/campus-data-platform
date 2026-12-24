@@ -140,6 +140,7 @@ def follow(school):
         broken = school.ops.last(school.univ.id, "HAKSA_GRADE", LAST)
         assert broken["failure"] == "ERROR" and school.ops.counts(broken["run_id"]) == {}
         assert school.partial and school.ops.accepted(school.univ.id, "HAKSA_GRADE")["run_id"] == kept["HAKSA_GRADE"]
+        assert school.runner.unfinished() == LAST       # 뒤에 이어받은 날짜가 없어도 끝나지 않은 것이다
         last = {k: v for k, v in want.items() if k[0] == LAST}
         for _ in range(2):
             assert school.runner.reprocess(LAST) == {LAST: GOOD}

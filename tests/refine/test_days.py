@@ -216,3 +216,20 @@ def test_run04_fixed_mapping(spark, pg, lms, tmp_path, monkeypatch):  # noqa: F8
     monkeypatch.setattr(refine, "load", lambda univ: right)
     assert list(school.runner.reprocess(THU)) == list(days)
     assert school.result(*days) == want
+
+
+def test_run14_first_day_accepted_later(school, monkeypatch):
+    """첫날이 중단돼 둘째 날이 원천 전체를 읽었다면, 첫날을 고쳐 재처리해도 그사이 지워진 성적이 되살아나지 않는다"""
+    right = rules.load("GAON")
+    monkeypatch.setattr(refine, "load", lambda univ: {**right, "codes": {**right["codes"], "letter": {"Z": "Z"}}})
+    school.haksa.put("GRADE", *(grade(i, NO) for i in range(21, 61)))       # 중단 기준은 50건부터다
+    assert school.day(THU) == ["ACCEPTED", "BLOCKED"]
+    school.haksa.delete(5)
+    monkeypatch.setattr(refine, "load", lambda univ: right)
+    school.good(FRI)
+    before = school.scores(FRI)
+    assert school.last(FRI)["range_from"] is None and 5 not in before and len(before) == 59
+    school.haksa.down = True
+    done = school.runner.reprocess(THU)
+    assert [done[d][s] for d in (THU, FRI) for s in SOURCE_NAMES] == ["ACCEPTED"] * 4
+    assert 5 in school.scores(THU) and school.scores(FRI) == before and school.counts(FRI)["deleted_valid"] == 1

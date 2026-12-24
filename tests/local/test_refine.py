@@ -66,7 +66,7 @@ class World:
             for t in items:
                 body = raw.parquet((raw.ROW_NO, *t.columns), [(i, *(r[c] for c in t.columns)) for i, r in enumerate(tables[t.name], 1)])
                 client.put_object(Bucket="lake-raw", Key=f"{self.place}{rules.folder(source, univ, ref)}/{t.name}.parquet", Body=body)
-        return [{"univ": univ, "source": s, **ref, "raw": ref, "key_check": False, "previous": None, "parents": {p: ref for p in DEPENDS[s]}} for s in SOURCES]
+        return [{"univ": univ, "source": s, **ref, "raw": ref, "full": True, "key_check": False, "previous": None, "parents": {p: ref for p in DEPENDS[s]}} for s in SOURCES]
 
     def read(self, bucket, folder, name, univ):
         path = f"{bucket}/{self.place}{rules.folder(folder, univ, {'as_of': DAY, 'run_id': name})}"

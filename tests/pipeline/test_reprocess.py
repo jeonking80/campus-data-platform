@@ -7,7 +7,7 @@ from harness import employment_csv, put_employment, put_industry, workbook
 from pipeline.gate import RefineFailed
 from pipeline.runner import DEPENDS, Runner
 from test_files import ROWS
-from test_process import linked  # noqa: F401
+from test_process import drop_locks, linked  # noqa: F401
 
 DAYS = [date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 23)]
 ALL = {s: "ACCEPTED" for s in DEPENDS}
@@ -124,3 +124,153 @@ def test_blocked_recollection_is_not_hidden(three):
 def test_unknown_day(three):
     with pytest.raises(ValueError, match="저장된 원본이 없습니다"):
         three.runner.reprocess(date(2026, 12, 1))
+
+
+# ── 마지막 기준일에서 멈춘 재처리 (RUN-12) ───────────────────────────
+
+THU = date(2026, 12, 24)
+
+
+def next_day(world):
+    """원천을 다시 읽을 수 있게 하고 다음 날로 간다"""
+    world.runner._collect = Runner._collect.__get__(world.runner)
+    world.clock.time = world.clock.time.replace(day=25)
+    put_employment(world, employment_csv(ROWS), as_of=THU.isoformat())
+
+
+def test_run12_stop_on_the_last_day_blocks_the_next_day(three):
+    """뒤에 이어받은 날짜가 없어도, 학사만 새 결과이고 성적은 옛 결과이면 끝난 것이 아니다"""
+    count = iter(range(100))
+
+    def fail_grade():
+        if next(count) == 1:
+            raise RefineFailed("정제 작업이 실패함")
+    three.engine.meanwhile = fail_grade
+    assert three.runner.reprocess(DAYS[2])[DAYS[2]] == {**ALL, "HAKSA_GRADE": "FAILED"}
+    assert three.runner.unfinished() == DAYS[2]
+    next_day(three)
+    with pytest.raises(ValueError, match="2026-12-23부터 재처리"):
+        three.runner.run_day(THU)
+    assert three.runner.reprocess(DAYS[2]) == {DAYS[2]: ALL} and three.runner.unfinished() is None
+    assert three.runner.run_day(THU) == ALL
+
+
+def test_run12_approval_alone_does_not_finish_the_last_day(three):
+    three.engine.change = UNMAPPED
+    assert three.runner.reprocess(DAYS[2])[DAYS[2]] == {**ALL, "LMS": "BLOCKED", "LMS_ENROLL": "NOT_STARTED"}
+    three.ops.approve(three.last("LMS", DAYS[2])["run_id"], "운영자", "폐지된 과정", three.clock.now())
+    assert three.runner.unfinished() == DAYS[2]
+    assert three.runner.reprocess(DAYS[2]) == {DAYS[2]: ALL} and three.runner.unfinished() is None
+
+
+def test_run12_last_day_can_also_be_recollected(three):
+    """원본을 다시 쓸 수 없을 때를 위해, 멈춘 날이 마지막 기준일이면 그날을 다시 수집해 끝낼 수도 있다"""
+    three.runner._again("HAKSA", DAYS[2], three.last("HAKSA", DAYS[2]))
+    assert three.runner.unfinished() == DAYS[2]
+    three.runner._collect = Runner._collect.__get__(three.runner)
+    assert three.runner.run_day(DAYS[2]) == ALL and three.runner.unfinished() is None
+
+
+def test_failed_recollection_does_not_block_the_next_day(three):
+    """재처리가 아니라 재수집 뒤에 다음 원천이 실패한 것은 평소의 실패다. 다음 날의 수집을 막지 않는다"""
+    next_day(three)
+    three.clock.time = three.clock.time.replace(day=24)
+    count = iter(range(100))
+
+    def fail_grade():
+        if next(count) == 1:
+            raise RefineFailed("정제 작업이 실패함")
+    three.engine.meanwhile = fail_grade
+    put_employment(three, employment_csv(ROWS), as_of=DAYS[2].isoformat())
+    assert three.runner.run_day(DAYS[2], recollect=["HAKSA"])["HAKSA_GRADE"] == "FAILED"
+    three.engine.meanwhile = lambda: None
+    next_day(three)
+    assert three.runner.run_day(THU) == ALL
+
+
+# ── 수집과 재처리를 함께 실행 (RUN-13) ─────────────────────────────
+
+def test_run13_reprocess_cannot_start_during_a_day(three):
+    next_day(three)
+    seen = []
+
+    def other():
+        three.engine.meanwhile = lambda: None
+        with pytest.raises(ValueError, match="실행 중"):
+            three.runner.reprocess(DAYS[0])
+        seen.append(three.ops.last(three.runner.univ.id, "HAKSA", DAYS[0])["raw_run_id"])
+    three.engine.meanwhile = other
+    assert three.runner.run_day(THU) == ALL and seen == [None] and three.runner.unfinished() is None
+
+
+def test_run13_nothing_starts_during_a_reprocess(three):
+    next_day(three)
+    seen = []
+
+    def other():
+        three.engine.meanwhile = lambda: None
+        with pytest.raises(ValueError, match="재처리하고 있"):
+            three.runner.run_day(THU)
+        with pytest.raises(ValueError, match="실행 중"):
+            three.runner.reprocess(DAYS[0])
+        seen.append(three.runner.run_source("LMS", THU))
+    three.engine.meanwhile = other
+    assert three.runner.reprocess(DAYS[0]) == {d: ALL for d in DAYS} and seen == ["LOCKED"] and three.runner.unfinished() is None
+    assert three.runner.run_day(THU) == ALL
+
+
+def test_run13_day_stops_when_a_reprocess_slipped_in(three, pg):
+    """하루치를 실행하다 잠금 접속이 끊긴 사이 재처리가 지나가다 멈췄으면, 남은 원천을 옛 상태 위에 쌓지 않는다"""
+    next_day(three)
+    count = iter(range(100))
+
+    def other():
+        n = next(count)
+        if n == 4:                  # 하루치의 다섯 번째 원천인 취업
+            drop_locks(pg)
+            three.runner.reprocess(DAYS[0])
+        if n == 6:                  # 재처리의 두 번째 원천인 성적
+            raise RefineFailed("정제 작업이 실패함")
+    three.engine.meanwhile = other
+    with pytest.raises(ValueError, match="2026-12-21부터 재처리"):
+        three.runner.run_day(THU)
+    assert three.last("INDUSTRY", THU) is None and three.last("EMPLOYMENT", THU)["failure"] == "INTERRUPTED"
+
+
+# ── 오늘 승인한 엑셀 (COL-22) ────────────────────────────────
+
+@pytest.mark.parametrize("trouble", ("깨진 파일", "빈 폴더", "그대로"))
+def test_col22_todays_file_is_not_replaced_by_yesterdays(three, trouble):
+    """오늘 새 엑셀을 승인한 뒤 다시 실행해도 어제 파일로 돌아가지 않는다"""
+    three.runner._collect = Runner._collect.__get__(three.runner)
+    put_industry(three, workbook(lambda b: b["활동"].append(["C-0001", date(2026, 4, 1), "기술자문", None])))
+    assert three.runner.run_day(DAYS[2])["INDUSTRY"] == "ACCEPTED"
+    today = three.ops.accepted(three.runner.univ.id, "INDUSTRY")
+    assert today["raw_run_id"] is None
+    if trouble == "깨진 파일":
+        put_industry(three, b"broken")
+        assert three.runner.run_day(DAYS[2], recollect=["INDUSTRY"])["INDUSTRY"] == "FAILED"
+    else:
+        if trouble == "빈 폴더":
+            (three.inbox / three.runner.univ.code / "industry" / "industry.xlsx").unlink()
+        three.engine.requests = []
+        assert three.runner.run_day(DAYS[2], recollect=["HAKSA"])["INDUSTRY"] == "ACCEPTED"
+        assert [q["source"] for q in three.engine.requests].count("INDUSTRY") == 1
+    now = three.ops.accepted(three.runner.univ.id, "INDUSTRY")
+    assert now["file_sha256"] == today["file_sha256"] and now["seq"] > today["seq"] and now["previous_run_id"] == today["previous_run_id"]
+
+
+# ── 승인을 이어받는 조건 (RUN-10) ─────────────────────────────
+
+@pytest.mark.parametrize("change", ("다른 행", "졸업자 수"))
+def test_same_reason_for_other_rows_needs_a_new_approval(three, lms, change):
+    """중단 사유의 문구와 건수가 같아도 격리된 행이나 졸업자 수가 다르면 다시 묻는다"""
+    three.engine.change = UNMAPPED
+    three.runner.reprocess(DAYS[2])
+    approved = three.last("LMS", DAYS[2])["run_id"]
+    three.ops.approve(approved, "운영자", "폐지된 과정", three.clock.now())
+    if change == "다른 행":
+        three.engine.change = {"LMS_COURSE": {**UNMAPPED["LMS_COURSE"], "quarantine_digest": "1"}}
+    else:
+        lms.execute("update pipeline_run set graduate_quarantined = 3 where run_id = %s", (approved,))
+    assert three.runner.reprocess(DAYS[2])[DAYS[2]]["LMS"] == "BLOCKED"

@@ -8,6 +8,7 @@ import pytest
 
 from pipeline import raw, rules
 from pipeline.refine import refine
+from pipeline.runner import INCREMENTAL
 from pipeline.sources import KST, SOURCES
 
 SECRET = "refine-test-secret"
@@ -60,7 +61,7 @@ class Lab:
         runs = self.runs.setdefault(source, [])
         previous = next((r for r in reversed(runs) if r["as_of"] < ref["as_of"]), None)
         parents = {s: r[-1] for s, r in self.runs.items() if r and s != source}
-        result = refine(self.spark, self.lake, SECRET, {"univ": self.univ, "source": source, **ref, "raw": ref, "key_check": key_check, "previous": previous, "parents": parents})
+        result = refine(self.spark, self.lake, SECRET, {"univ": self.univ, "source": source, **ref, "raw": ref, "full": previous is None or source not in INCREMENTAL, "key_check": key_check, "previous": previous, "parents": parents})
         if accept:
             runs.append(ref)
         return Result(self, source, ref, result)

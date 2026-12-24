@@ -26,7 +26,7 @@ class Processor:
         parents = {p: self.ops.last(self.univ.id, p, run["as_of"]) for p in DEPENDS[source]}
         if missing := [p for p, r in parents.items() if not r or r["status"] != "ACCEPTED"]:
             raise RefineFailed(f"앞 원천이 승인되지 않음: {', '.join(missing)}")
-        return {"univ": self.univ.code, "source": source, **_ref(run), "raw": collected.raw, "key_check": collected.key_check,
+        return {"univ": self.univ.code, "source": source, **_ref(run), "raw": collected.raw, "full": run["range_from"] is None, "key_check": collected.key_check,
                 "previous": previous and _ref(previous), "parents": {p: _ref(r) for p, r in parents.items()}}
 
     def __call__(self, source, collected):
@@ -63,11 +63,15 @@ class GlueEngine:
     def __enter__(self):
         return self
 
-    def __exit__(self, *error):
+    def __exit__(self, error, *_):
+        if error and self.job is not None:
+            self.kill()             # 하던 정제가 끝나기를 기다리지 않는다
         self.close()
 
     def __call__(self, requests):
         """요청을 한 줄씩 보내고 답을 기다린다. 작업이 죽으면 실패로 끝내고 다음에 새로 띄운다"""
+        if not requests:
+            return []
         if self.job is None:
             self._start()
         timer, found = threading.Timer(self.limit, self.kill), []

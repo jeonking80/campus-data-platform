@@ -53,8 +53,13 @@ class Runner:
         if isinstance(recollect, str) or not set(recollect) <= set(DEPENDS):
             raise ValueError(f"recollect에는 원천 이름의 목록을 넣어야 합니다: {', '.join(DEPENDS)}")
         self._check_date(as_of)
-        if broken := self.unfinished():
-            raise ValueError(f"재처리가 끝나지 않아 {broken}부터 옛 상태로 남아 있습니다. 먼저 {broken}부터 재처리하세요")
+        with self.ops.university(self.univ.id) as lock:
+            if not lock:
+                raise ValueError("이 대학을 재처리하고 있습니다. 끝난 뒤 다시 실행하세요")
+            self._check_finished(as_of)
+            return self._run_day(as_of, recollect, key_check)
+
+    def _run_day(self, as_of, recollect, key_check):
         results = {}
         for source, parents in DEPENDS.items():
             if any(results[p] != "ACCEPTED" for p in parents):
@@ -73,21 +78,31 @@ class Runner:
         if self.clock.now() < midnight_after(as_of):
             raise ValueError("기준일이 아직 끝나지 않아 수집할 수 없습니다")
 
+    def _check_finished(self, as_of):
+        if broken := self.unfinished(collecting=as_of):
+            raise ValueError(f"재처리가 끝나지 않아 {broken}부터 옛 상태로 남아 있습니다. 먼저 {broken}부터 재처리하세요")
+
     # ── 원천 하나 ─────────────────────────────────────────
     def run_source(self, source, as_of, key_check=False):
         self._check_date(as_of)
-        with self.ops.lock(self.univ.id, source) as lock:
+        with self.ops.lock(self.univ.id, source, collecting=True) as lock:
             if not lock:
                 return LOCKED
+            self._check_finished(as_of)         # 하루치를 실행하는 도중에 잠금을 잃은 사이 재처리가 지나갔을 수 있다
             latest = self.ops.accepted(self.univ.id, source)
             if latest and latest["as_of"] > as_of:
                 raise ValueError("과거 기준일은 다시 수집할 수 없습니다. 저장된 원본으로 재처리하세요")
             previous = self.ops.accepted(self.univ.id, source, before=as_of)
             if source == "INDUSTRY":
-                # 마지막 엑셀을 오늘의 학생 명단으로 다시 검사한다. 새 엑셀이 거부돼도 이 결과를 쓸 수 있게 먼저 한다
-                again = self._refine_again(lock, source, as_of, previous, previous) if previous else NO_NEW_FILE
-                if again == LOCKED or not self._new_industry_file(previous):
-                    return again
+                today = self.ops.accepted_on(self.univ.id, source, as_of)
+                last = today or previous
+                changed = self._new_industry_file(last)
+                # 오늘 받아 승인한 파일이 그대로 있으면 아래에서 다시 읽기만 하면 된다
+                if changed or not (today and self._industry_path().exists() and self.ops.get(_raw_id(today))["as_of"] == as_of):
+                    # 마지막 엑셀을 오늘의 학생 명단으로 다시 검사한다. 새 엑셀이 거부돼도 이 결과를 쓸 수 있게 먼저 한다
+                    again = self._refine_again(lock, source, as_of, previous, last) if last else NO_NEW_FILE
+                    if again == LOCKED or not changed:
+                        return again
             window = Window.of(as_of, previous and previous["as_of"]) if source in INCREMENTAL else None
             key_check = bool(previous) and source in INCREMENTAL and (key_check or self._key_check_due(source, as_of))
 
@@ -110,10 +125,9 @@ class Runner:
             status, decision = self.process(source, collected), {}
             if status not in ("ACCEPTED", "BLOCKED"):
                 raise RuntimeError("검증 결과가 올바르지 않습니다")
-            if status == "BLOCKED" and approved and approved["approved_by"]:
-                # 이미 확인하고 승인한 사유뿐이면 다시 묻지 않는다. 건수가 하나라도 다르면 새 사유다
-                if set(self.ops.get(run_id)["blocked_reason"].split("; ")) <= set(approved["blocked_reason"].split("; ")):
-                    status, decision = "ACCEPTED", {k: approved[k] for k in ("approved_by", "approved_reason", "approved_at")}
+            if status == "BLOCKED" and approved and approved["approved_by"] and self._findings(run_id) == self._findings(approved["run_id"]):
+                # 이미 확인하고 승인한 내용과 똑같으면 다시 묻지 않는다
+                status, decision = "ACCEPTED", {k: approved[k] for k in ("approved_by", "approved_reason", "approved_at")}
             self.ops.update(run_id, status=status, finished_at=self.clock.now(), **decision)
             return status
         except SourceUnavailable as e:
@@ -130,6 +144,12 @@ class Runner:
             name = " ".join(filter(None, (type(e).__name__, error_number(e))))
             return self._fail(run_id, "ERROR", f"{name} ({Path(where.filename).name}:{where.lineno})")
 
+    def _findings(self, run_id):
+        """운영자가 보고 판단한 내용: 중단 사유, 격리된 졸업자 수, 표마다 격리된 행과 사유"""
+        run, counts = self.ops.get(run_id), self.ops.counts(run_id)
+        # 요약이 없는 예전 기록은 같은지 알 수 없으므로 실행 번호를 넣어 다르다고 본다
+        return run["blocked_reason"], run["graduate_quarantined"], {t: c["quarantine_digest"] or run_id for t, c in counts.items()}
+
     def _fail(self, run_id, failure, detail):
         log.error("수집 실패 %s %s: %s", run_id, failure, detail)
         try:
@@ -144,6 +164,12 @@ class Runner:
     def reprocess(self, start):
         """{기준일: {원천: 결과}}. 원천을 다시 읽지 않는다. 뒤의 날짜가 앞의 상태를 이어받으므로 마지막 기준일까지 차례대로 한다.
         이어받을 상태를 만들지 못한 날에서 멈춘다. 고치거나 승인한 뒤 다시 부르면 된다"""
+        with self.ops.university(self.univ.id, alone=True) as lock:
+            if not lock:
+                raise ValueError("이 대학의 수집이나 다른 재처리가 실행 중입니다. 끝난 뒤 다시 실행하세요")
+            return self._reprocess(start)
+
+    def _reprocess(self, start):
         results, day = {}, self.ops.day_after(self.univ.id, start - timedelta(days=1))
         if day != start:
             raise ValueError(f"{start}에 저장된 원본이 없습니다")
@@ -165,20 +191,21 @@ class Runner:
             day = None if stopped else self.ops.day_after(self.univ.id, day)
         return results
 
-    def unfinished(self):
+    def unfinished(self, collecting=None):
         """재처리가 도중에 멈춰 옛 결과가 남은 첫 기준일. 없으면 None.
-        앞날의 결과가 바뀌었는데 뒤의 날짜가 옛 결과를 이어받은 채이면 멈춘 것이다"""
-        latest, stale, broken, runs = {}, set(), False, self.ops.current(self.univ.id)
-        for r in runs:
-            previous = latest.get(r["source"])
-            if r["previous_run_id"] != (previous and previous["run_id"]):
-                broken = True
-                stale.add(r["as_of"])
-            latest[r["source"]] = r
-        seq = {(r["as_of"], r["source"]): r["seq"] for r in runs}
-        # 멈춘 날에는 앞 원천만 새 결과이고 뒤 원천은 옛 학생 명단으로 검사한 결과다
-        stale |= {day for (day, source), n in seq.items() if any(seq.get((day, p), 0) > n for p in DEPENDS[source])}
-        return min(stale) if broken else None
+        collecting: 지금 수집하려는 기준일. 그날의 뒤 원천만 옛 결과이면 다시 수집해서 끝낼 수 있으므로 빼고 찾는다"""
+        latest, runs = {}, {(r["as_of"], r["source"]): r for r in self.ops.current(self.univ.id)}
+        stale = set()
+        for (day, source), r in runs.items():
+            # 앞날의 결과가 바뀌었는데 옛 결과를 이어받은 채이다
+            if r["previous_run_id"] != latest.get(source):
+                stale.add(day)
+            latest[source] = r["run_id"]
+            # 앞 원천만 재처리되고 뒤 원천은 옛 학생 명단으로 검사한 결과다. 재수집한 뒤의 실패는 평소의 실패이므로 여기서 막지 않는다
+            parents = [runs[day, p] for p in DEPENDS[source] if (day, p) in runs]
+            if day != collecting and any(p["raw_run_id"] and p["seq"] > r["seq"] for p in parents):
+                stale.add(day)
+        return min(stale, default=None)
 
     def _bases(self, source, day, accepted):
         """그날 다시 정제할 실행. 승인된 결과가 있으면 뒤의 날짜가 그것을 이어받았다.
@@ -261,7 +288,7 @@ class Runner:
         return bool(reused) and self._new_industry_file(last)
 
     def _new_industry_file(self, previous):
-        """앞 기준일에 승인한 파일과 다른지. 오늘 승인한 파일은 다시 수집할 수 있어야 하므로 비교하지 않는다"""
+        """마지막으로 승인한 파일과 다른 파일이 와 있는지"""
         path = self._industry_path()
         return path.exists() and not (previous and previous["file_sha256"] == receive(path).sha256)
 

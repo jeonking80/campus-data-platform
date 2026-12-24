@@ -1,6 +1,7 @@
 """정제 결과를 실행 기록에 연결하는 부분 (VAL-50, 51). 정제 작업은 정해 둔 건수를 돌려주는 대역을 쓴다."""
 import os
 import sys
+import time
 from contextlib import suppress
 from datetime import date
 
@@ -33,7 +34,7 @@ class FakeEngine:
             previous = self.world.ops.counts(q["previous"]["run_id"])[t] if q["previous"] else {"valid": 0, "quarantined": 0}
             tables[t] = {"read": n, "loaded": n, "cause": 0, "derived": 0, "reread": 0, "valid": n, "valid_rows": n, "quarantined": 0, "previous_valid": previous["valid"],
                          "previous_quarantined": previous["quarantined"], "new_valid": n, "new_quarantined": 0, "deleted_valid": previous["valid"],
-                         "deleted_quarantined": previous["quarantined"], "valid_to_quarantined": 0, "quarantined_to_valid": 0, "warnings": 0, **self.change.get(t, {})}
+                         "deleted_quarantined": previous["quarantined"], "valid_to_quarantined": 0, "quarantined_to_valid": 0, "warnings": 0, "quarantine_digest": "0", **self.change.get(t, {})}
         return [{"run_id": q["run_id"], "tables": tables, "graduate_quarantined": 7}]
 
 
@@ -165,9 +166,9 @@ def test_lock_is_free_as_soon_as_it_ends(linked, monkeypatch, error):
 def drop_locks(pg):
     """잠금을 쥔 접속을 서버에서 끊는다. DB 재시작이나 유휴 접속 정리와 같은 상황이다"""
     with psycopg.connect(**pg["owner"], autocommit=True) as con:
-        rows = con.execute("""select pg_terminate_backend(pid, 5000) from pg_locks where locktype = 'advisory'
-                              and database = (select oid from pg_database where datname = current_database())""").fetchall()
-    assert rows == [(True,)]
+        rows = con.execute("""select pg_terminate_backend(pid, 5000) from (select distinct pid from pg_locks where locktype = 'advisory'
+                              and database = (select oid from pg_database where datname = current_database())) holders""").fetchall()
+    assert rows and set(rows) == {(True,)}
 
 
 def test_lost_lock_connection_keeps_the_result(linked, pg):
@@ -261,6 +262,22 @@ def test_engine_recovers_from_a_dead_job(docker, n):
         assert "2022010001" not in str(error.value) and log.stat().st_mode & 0o777 == 0o600
         assert ("2022010001" in log.read_text(encoding="utf-8")) == (n < 0) and "지난 오류" not in log.read_text(encoding="utf-8")
         assert engine([{"n": 5}])[0]["pid"] != before["pid"]
+
+
+def test_engine_does_not_wait_after_an_error(docker):
+    """요청을 처리하는 도중에 Ctrl-C로 끊거나 오류가 나면 작업이 끝나기를 기다리지 않는다"""
+    begin = time.monotonic()
+    with pytest.raises(KeyboardInterrupt), GlueEngine() as engine:
+        engine([{"n": 1}])
+        engine.job.stdin.write('{"n": 100}\n')
+        engine.job.stdin.flush()
+        raise KeyboardInterrupt
+    assert time.monotonic() - begin < 10 and list(docker.iterdir()) == []
+
+
+def test_engine_without_requests(docker):
+    with GlueEngine(limit=1) as engine:
+        assert engine([]) == [] and list(docker.iterdir()) == []
 
 
 @pytest.mark.parametrize("moment", ("시작 전", "실행 중"))
