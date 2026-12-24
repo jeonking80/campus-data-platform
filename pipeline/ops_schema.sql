@@ -23,8 +23,10 @@ create table if not exists pipeline_run (
 alter table pipeline_run add column if not exists seq bigint generated always as identity;
 -- 실행 중인 것은 대학과 원천마다 하나뿐이다
 create unique index if not exists pipeline_run_running on pipeline_run (university_id, source) where status = 'RUNNING';
+-- 다른 실행이 저장한 원본을 다시 정제한 실행이면 그 원본을 수집한 실행. 원본의 범위와 파일 정보도 함께 옮겨 적는다
+alter table pipeline_run add column if not exists raw_run_id text references pipeline_run;
 -- 검증 결과. 처음 만든 표에도 더할 수 있게 따로 적는다
-alter table pipeline_run add column if not exists previous_run_id text references pipeline_run;   -- 비교한 직전 승인 실행. 최초 실행은 비어 있다
+alter table pipeline_run add column if not exists previous_run_id text references pipeline_run;   -- 상태를 이어받은 직전 승인 실행. 최초 실행은 비어 있다
 alter table pipeline_run add column if not exists graduate_quarantined int;                       -- 졸업 상태인데 격리된 학생. HAKSA만
 alter table pipeline_run add column if not exists blocked_reason text;
 alter table pipeline_run add column if not exists approved_by text;                               -- 중단된 실행을 승인한 운영자

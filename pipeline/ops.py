@@ -1,6 +1,7 @@
 """운영 DB: 실행 기록과 잠금. 준비: uv run python -m pipeline.ops"""
 import secrets
 from contextlib import contextmanager, suppress
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -13,6 +14,14 @@ from .sources import SOURCES
 
 NAME = "pipeline_ops"
 LOCK_CLASS = 20261       # 다른 용도의 권고 잠금과 겹치지 않게 하는 번호
+
+
+class AlreadyFinished(RuntimeError):
+    """이미 끝난 실행이라 고칠 수 없음"""
+
+
+class LockLost(RuntimeError):
+    """잠금을 쥔 접속이 끊어짐"""
 
 
 class Ops:
@@ -28,44 +37,57 @@ class Ops:
 
     @contextmanager
     def lock(self, university_id, source):
-        """대학과 원천 단위의 잠금. 기준일이 달라도 하나만 실행한다. 이미 실행 중이면 False.
+        """대학과 원천 단위의 잠금. 기준일이 달라도 하나만 실행한다. 실행 중인 것이 없으면 잠금을 쥔 접속을, 있으면 None을 준다.
         접속이 끊기면 DB가 잠금을 풀기 때문에, 프로그램이 죽어도 잠긴 채 남지 않는다"""
         with self._connect() as con:
             number = university_id * 100 + list(SOURCES).index(source)
             if not con.execute("select pg_try_advisory_lock(%s, %s) ok", (LOCK_CLASS, number)).fetchone()["ok"]:
-                yield False
+                yield None
                 return
             try:
                 # 잠금을 얻었는데 실행 중인 기록이 있으면 도중에 죽은 실행이다
                 con.execute("""update pipeline_run set status = 'FAILED', failure = 'INTERRUPTED', finished_at = now()
                                where university_id = %s and source = %s and status = 'RUNNING'""", (university_id, source))
-                yield True
+                yield con
             finally:
                 # 서버가 끊긴 접속을 정리하는 시점은 정해져 있지 않으므로, 바로 다시 잠글 수 있게 직접 푼다.
                 # 그사이 접속이 끊겼다면 DB가 이미 풀었다. 이때의 오류가 실행 결과나 원래 오류를 덮으면 안 된다
                 with suppress(psycopg.Error):
                     con.execute("select pg_advisory_unlock(%s, %s)", (LOCK_CLASS, number))
 
-    def start(self, university_id, source, as_of, now, range_from, key_check):
+    def start(self, lock, university_id, source, as_of, now, previous, **values):
+        """잠금을 쥔 접속으로 기록한다. 준비하는 사이에 잠금을 잃었으면 시작하지 않는다"""
         run_id = f"{now:%Y%m%dT%H%M%S}-{secrets.token_hex(4)}"
-        self._one("""insert into pipeline_run (run_id, university_id, source, as_of, started_at, range_from, key_check)
-                     values (%s, %s, %s, %s, %s, %s, %s) returning run_id""", (run_id, university_id, source, as_of, now, range_from, key_check))
+        row = {"run_id": run_id, "university_id": university_id, "source": source, "as_of": as_of, "started_at": now,
+               "previous_run_id": previous and previous["run_id"], **values}
+        query = sql.SQL("insert into pipeline_run ({}) values ({})").format(sql.SQL(", ").join(map(sql.Identifier, row)), sql.SQL(", ").join(map(sql.Placeholder, row)))
+        try:
+            lock.execute(query, row)
+        except psycopg.OperationalError as e:
+            raise LockLost("잠금을 쥔 접속이 끊어짐") from e
         return run_id
 
     def update(self, run_id, **values):
+        with self._connect() as con:
+            self._update(con, run_id, values)
+
+    @staticmethod
+    def _update(con, run_id, values):
         names = sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in values)
         query = sql.SQL("update pipeline_run set {} where run_id = {} and status = 'RUNNING' returning run_id").format(names, sql.Placeholder("_id"))
-        if self._one(query, {**values, "_id": run_id}) is None:
-            raise RuntimeError("이미 끝난 실행은 고칠 수 없습니다")
+        if con.execute(query, {**values, "_id": run_id}).fetchone() is None:
+            raise AlreadyFinished("이미 끝난 실행은 고칠 수 없습니다")
 
     def get(self, run_id):
         return self._one("select * from pipeline_run where run_id = %s", (run_id,))
 
-    def save_counts(self, run_id, tables):
+    def save_result(self, run_id, tables, **values):
+        """검증 결과와 표마다 센 건수를 함께 남긴다. 그사이 중단된 실행이면 아무것도 남기지 않는다"""
         names = ("run_id", "table_name", *COUNTS)
         query = sql.SQL("insert into pipeline_table_count ({}) values ({})").format(
             sql.SQL(", ").join(map(sql.Identifier, names)), sql.SQL(", ").join(sql.Placeholder() * len(names)))
         with self._connect() as con, con.transaction(), con.cursor() as cur:
+            self._update(con, run_id, values)
             cur.executemany(query, [(run_id, table, *(c[n] for n in COUNTS)) for table, c in tables.items()])
 
     def counts(self, run_id):
@@ -79,22 +101,43 @@ class Ops:
         run = self.get(run_id)
         if run is None or run["status"] != "BLOCKED":
             raise ValueError("중단된 실행만 승인할 수 있습니다")
-        with self.lock(run["university_id"], run["source"]) as locked:
-            if not locked:
+        with self.lock(run["university_id"], run["source"]) as lock:
+            if not lock:
                 raise ValueError("이 원천을 수집하고 있어 승인할 수 없습니다")
             if self.get(run_id)["status"] != "BLOCKED":     # 잠그는 사이에 다른 사람이 승인함
                 raise ValueError("중단된 실행만 승인할 수 있습니다")
             # 다시 수집했거나 다음 기준일로 넘어갔다면 옛 결과를 되살리지 않는다
-            if self._one("""update pipeline_run r set status = 'ACCEPTED', approved_by = %s, approved_reason = %s, approved_at = %s
+            if lock.execute("""update pipeline_run r set status = 'ACCEPTED', approved_by = %s, approved_reason = %s, approved_at = %s
                             where run_id = %s and status = 'BLOCKED' and not exists (
                               select 1 from pipeline_run n where n.university_id = r.university_id and n.source = r.source and n.seq > r.seq)
-                            returning run_id""", (by.strip(), reason.strip(), now, run_id)) is None:
+                            returning run_id""", (by.strip(), reason.strip(), now, run_id)).fetchone() is None:
                 raise ValueError("더 나중에 실행한 결과가 있어 승인할 수 없습니다")
 
     def last(self, university_id, source, as_of):
         """그 기준일의 마지막 실행"""
         return self._one("""select * from pipeline_run where university_id = %s and source = %s and as_of = %s
                             order by seq desc limit 1""", (university_id, source, as_of))
+
+    def collected(self, university_id, source, as_of):
+        """그 기준일에 원본을 모두 저장한 마지막 실행. 검증에서 중단되거나 실패했어도 원본은 다시 쓸 수 있다"""
+        return self._one("""select * from pipeline_run where university_id = %s and source = %s and as_of = %s and collected_at is not null
+                            order by seq desc limit 1""", (university_id, source, as_of))
+
+    def accepted_on(self, university_id, source, as_of):
+        """그 기준일의 마지막 승인된 실행"""
+        run = self.accepted(university_id, source, before=as_of + timedelta(days=1))
+        return run if run and run["as_of"] == as_of else None
+
+    def day_after(self, university_id, day=None):
+        """원본이 있는 다음 기준일. day가 없으면 첫 기준일"""
+        return self._one("""select min(as_of) as_of from pipeline_run where university_id = %s and collected_at is not null
+                            and (%s::date is null or as_of > %s)""", (university_id, day, day))["as_of"]
+
+    def current(self, university_id):
+        """기준일과 원천마다 지금 유효한 실행. 날짜순"""
+        with self._connect() as con:
+            return con.execute("""select distinct on (as_of, source) as_of, source, seq, run_id, previous_run_id from pipeline_run
+                                  where university_id = %s and status = 'ACCEPTED' order by as_of, source, seq desc""", (university_id,)).fetchall()
 
     def accepted(self, university_id, source, before=None, all_keys=False):
         """가장 최근 기준일의 승인된 실행. before를 주면 그 기준일보다 앞에서 찾는다.

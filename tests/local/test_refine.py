@@ -66,7 +66,7 @@ class World:
             for t in items:
                 body = raw.parquet((raw.ROW_NO, *t.columns), [(i, *(r[c] for c in t.columns)) for i, r in enumerate(tables[t.name], 1)])
                 client.put_object(Bucket="lake-raw", Key=f"{self.place}{rules.folder(source, univ, ref)}/{t.name}.parquet", Body=body)
-        return [{"univ": univ, "source": s, **ref, "key_check": False, "previous": None, "parents": {p: ref for p in DEPENDS[s]}} for s in SOURCES]
+        return [{"univ": univ, "source": s, **ref, "raw": ref, "key_check": False, "previous": None, "parents": {p: ref for p in DEPENDS[s]}} for s in SOURCES]
 
     def read(self, bucket, folder, name, univ):
         path = f"{bucket}/{self.place}{rules.folder(folder, univ, {'as_of': DAY, 'run_id': name})}"
@@ -80,7 +80,8 @@ def world(data, place, filesystem, admin):
 
     def run(univ):
         requests = [q for name in ("CLEAN", "ERR") for q in w.put(client, name, univ)]
-        return univ, requests, GlueEngine(place)(requests)
+        with GlueEngine(place) as engine:
+            return univ, requests, engine(requests)
 
     with ThreadPoolExecutor(2) as pool:
         for univ, requests, results in pool.map(run, UNIVS):
@@ -199,21 +200,23 @@ def test_every_refined_value(world, univ):
 
 
 def test_collect_and_refine(data, ops_db, admin, place, filesystem, tmp_path):  # noqa: F811
-    """실제 Oracle에서 수집한 원본을 이어서 정제하고 실행 기록을 남긴다. 원천마다 Glue 작업을 따로 띄운다"""
+    """실제 Oracle에서 수집한 원본을 이어서 정제하고 실행 기록을 남긴다. 7일치와 재처리는 test_days.py에서 확인한다"""
     prefix, univ = place + "flow/", settings.universities()["GAON"]
     load.load(data / "CLEAN", "GAON", ENV, inbox=tmp_path, name="TEST_GAON")
     shutil.move(tmp_path / "TEST_GAON", tmp_path / "GAON")
-    processor = Processor(univ, ops_db, GlueEngine(prefix), filesystem, prefix)
+    engine = GlueEngine(prefix)
+    processor = Processor(univ, ops_db, engine, filesystem, prefix)
     with psycopg.connect(**ops_db.login) as con:
         con.execute("delete from pipeline_run where university_id = %s", (univ.id,))
     day = date.fromisoformat(DAY)
     runner = Runner(univ, ops_db, Storage(prefix), Oracle(**load.haksa_login(ENV, "TEST_GAON"), schema="TEST_GAON_HAKSA"),
                     Postgres(load.lms_login(ENV, "TEST_GAON"), "test_gaon"), tmp_path, processor, processor.known, Clock(now=lambda: midnight_after(day)))
     answer = expected(type("W", (), {"data": data}), "CLEAN", "GAON")["tables"]
-    for source in ("HAKSA", "HAKSA_GRADE", "EMPLOYMENT"):
-        assert runner.run_source(source, day) == "ACCEPTED", ops_db.last(univ.id, source, day)
-        saved = ops_db.counts(ops_db.last(univ.id, source, day)["run_id"])
-        assert {t: c["valid"] for t, c in saved.items()} == {t.name: answer[t.name]["valid"] for t in SOURCES[source]}
+    with engine:
+        for source in ("HAKSA", "HAKSA_GRADE", "EMPLOYMENT"):
+            assert runner.run_source(source, day) == "ACCEPTED", ops_db.last(univ.id, source, day)
+            saved = ops_db.counts(ops_db.last(univ.id, source, day)["run_id"])
+            assert {t: c["valid"] for t, c in saved.items()} == {t.name: answer[t.name]["valid"] for t in SOURCES[source]}
     # 다음 날의 전체 키 대조에 쓸 어제 상태
     known = processor.known("HAKSA_GRADE", day)["GRADE"]
     assert known == {r["GRADE_ID"]: r["UPD_DT"] for r in spec.read_csv(data / "CLEAN/GAON/haksa/GRADE.csv")}

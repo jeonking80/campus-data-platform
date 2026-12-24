@@ -35,6 +35,9 @@ class Storage:
     def put_object(self, Key, **kwargs):
         return self.client.put_object(Key=self.prefix + Key, **kwargs)
 
+    def get_object(self, Bucket, Key):
+        return self.client.get_object(Bucket=Bucket, Key=self.prefix + Key)
+
     def table(self, collected, name):
         body = self.client.get_object(Bucket="lake-raw", Key=f"{self.prefix}{collected.prefix}{name}.parquet")["Body"].read()
         return pq.read_table(io.BytesIO(body)).to_pylist()

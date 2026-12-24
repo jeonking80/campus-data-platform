@@ -86,7 +86,7 @@ def test_same_day_industry_file_is_recollected(world):
     put_industry(world, workbook())
     assert world.runner.run_day(DAY)["INDUSTRY"] == world.runner.run_day(DAY, recollect=["INDUSTRY"])["INDUSTRY"] == "ACCEPTED"
     assert world.runner.run_day(DAY, recollect=["HAKSA"])["INDUSTRY"] == "ACCEPTED"
-    assert [s for s, _ in world.processed].count("INDUSTRY") == 3
+    assert [s for s, _ in world.processed].count("INDUSTRY") == 3 and world.last("INDUSTRY")["raw_run_id"] is None
 
 
 def test_col15_no_new_industry_file(world):
@@ -94,11 +94,27 @@ def test_col15_no_new_industry_file(world):
     assert world.run("INDUSTRY", date(2026, 12, 21)) == "NO_NEW_FILE" and world.last("INDUSTRY", date(2026, 12, 21)) is None
     put_industry(world, workbook())
     assert world.run("INDUSTRY", date(2026, 12, 22)) == "ACCEPTED"
-    assert world.run("INDUSTRY", DAY) == "NO_NEW_FILE"
-    used = world.ops.accepted(1, "INDUSTRY")
-    assert used["as_of"] == date(2026, 12, 22) and used["file_received_at"] is not None and len(world.processed) == 1
+    first, saved = world.last("INDUSTRY", date(2026, 12, 22)), set(world.storage.files)
+    # 학생 명단이 바뀌었을 수 있으므로 같은 파일을 오늘 기준으로 다시 검사한다. 원본은 새로 저장하지 않는다
+    assert world.run("INDUSTRY", DAY) == "ACCEPTED" and set(world.storage.files) == saved
+    used, (_, collected) = world.ops.accepted(1, "INDUSTRY"), world.processed[-1]
+    assert (used["as_of"], used["raw_run_id"], used["file_received_at"], used["collected_at"]) == (DAY, first["run_id"], first["file_received_at"], first["collected_at"])
+    assert collected.run_id == used["run_id"] and collected.raw == {"as_of": "2026-12-22", "run_id": first["run_id"]} and collected.files["COMPANY.parquet"]["rows"] == 1
+    # 그날 늦게 올라온 파일도 받는다. 한 번 받으면 다시 받지 않는다
+    results = [world.runner.run_day(DAY)["INDUSTRY"]]
     put_industry(world, workbook(lambda b: b["활동"].append(["C-0001", date(2026, 4, 1), "기술자문", None])))
-    assert world.run("INDUSTRY", DAY) == "ACCEPTED" and len(world.table("COMPANY_ACTIVITY")) == 2
+    results += [world.runner.run_day(DAY)["INDUSTRY"] for _ in range(2)]
+    assert results == ["ACCEPTED"] * 3 and len(world.table("COMPANY_ACTIVITY")) == 2 and world.last("INDUSTRY")["raw_run_id"] is None
+    assert [s for s, _ in world.processed].count("INDUSTRY") == 5       # 첫 수집, 다시 검사, 학사 실행 뒤 다시 검사, 다시 검사와 새 파일
+
+
+def test_rejected_industry_file_leaves_the_last_one_usable(world):
+    """새 파일이 거부된 날에도 마지막 파일을 오늘 기준으로 검사한 결과가 있다"""
+    put_industry(world, workbook())
+    assert world.run("INDUSTRY", date(2026, 12, 22)) == "ACCEPTED"
+    put_industry(world, b"broken")
+    assert world.run("INDUSTRY", DAY) == "FAILED" and world.last("INDUSTRY")["failure"] == "FILE_REJECTED"
+    assert world.ops.accepted(1, "INDUSTRY")["as_of"] == DAY
 
 
 @pytest.mark.parametrize("change", (

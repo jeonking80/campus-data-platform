@@ -21,7 +21,7 @@ ERROR = "struct<reason:string,column:string>"
 
 
 def refine(spark, lake, secret, request):
-    """request: {univ, source, as_of, run_id, key_check, previous, parents}. lake(버킷, 경로)는 주소를 돌려준다.
+    """request: {univ, source, as_of, run_id, raw, key_check, previous, parents}. raw는 원본을 저장한 실행이고 재처리이면 run_id와 다르다. lake(버킷, 경로)는 주소를 돌려준다.
     previous는 직전 승인 실행, parents는 {원천: 같은 기준일의 승인된 실행}. 돌려주는 값은 건수뿐이다"""
     return Refinery(spark, lake, secret, request).run()
 
@@ -44,7 +44,7 @@ class Refinery:
         df.coalesce(1).write.mode("errorifexists").parquet(self.lake(bucket, folder(name, self.univ, self.q)))
 
     def raw(self, name):
-        df = self.spark.read.parquet(self.lake("lake-raw", f"{folder(self.q['source'], self.univ, self.q)}/{name}.parquet"))
+        df = self.spark.read.parquet(self.lake("lake-raw", f"{folder(self.q['source'], self.univ, self.q['raw'])}/{name}.parquet"))
         # CHAR 열은 오른쪽이 공백으로 채워져 있고 엑셀과 CSV에는 줄바꿈이나 탭이 섞인다. 공백뿐인 값은 빈 값이다. F.trim은 빈칸만 지운다
         return df.select(*[F.col(c) if c == "_row_no" else F.nullif(F.regexp_replace(F.col(f"`{c}`"), rf"\A{BLANK}|{BLANK}\z", ""), F.lit("")).alias(c) for c in df.columns])
 
@@ -82,7 +82,7 @@ class Refinery:
         키가 None이면 그날은 삭제를 확인하지 않는다"""
         columns = [c.source for c in rule.columns]
         raw = self.raw(name)
-        today = raw.select(F.struct(*[F.col(f"`{c}`") for c in columns]).alias("r"), F.lit(self.q["run_id"]).alias("run_id"), F.col("_row_no").alias("row_no")).localCheckpoint()
+        today = raw.select(F.struct(*[F.col(f"`{c}`") for c in columns]).alias("r"), F.lit(self.q["raw"]["run_id"]).alias("run_id"), F.col("_row_no").alias("row_no")).localCheckpoint()
         read = today.count()
         if not rule.modified or not self.q["previous"]:
             return today.withColumn("origin", F.lit(INPUT)), None if rule.modified else ALL, read

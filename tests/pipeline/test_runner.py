@@ -188,16 +188,18 @@ def test_col08_col09_lock(world, pg, tmp_path):
 
 
 def test_dead_run_is_marked_interrupted(world):
-    run_id = world.ops.start(1, "LMS", DAY, world.clock.now(), None, False)      # 프로그램이 죽어 실행 중으로 남은 기록
+    with world.ops.lock(1, "LMS") as lock:
+        run_id = world.ops.start(lock, 1, "LMS", DAY, world.clock.now(), None)      # 프로그램이 죽어 실행 중으로 남은 기록
     assert world.run("LMS", DAY) == "ACCEPTED" and world.ops.get(run_id)["failure"] == "INTERRUPTED"
 
 
 def test_ops_rejects_impossible_records(world, pg):
-    run_id = world.ops.start(1, "LMS", DAY, world.clock.now(), None, False)
+    with world.ops.lock(1, "LMS") as lock:
+        run_id = world.ops.start(lock, 1, "LMS", DAY, world.clock.now(), None)
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            world.ops.start(lock, 1, "LMS", DAY, world.clock.now(), None)
     with pytest.raises(psycopg.errors.CheckViolation):              # 원본을 저장하지 않은 승인
         world.ops.update(run_id, status="ACCEPTED", finished_at=world.clock.now())
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        world.ops.start(1, "LMS", DAY, world.clock.now(), None, False)
     world.ops.update(run_id, status="FAILED", failure="ERROR", finished_at=world.clock.now())
     with pytest.raises(RuntimeError, match="이미 끝난"):
         world.ops.update(run_id, retries=1)
@@ -238,8 +240,8 @@ def test_recollecting_same_day_uses_same_range(world, lms):
     world.run("LMS_ENROLL", date(2026, 12, 21))
     world.run("LMS_ENROLL", date(2026, 12, 22))
     world.run("LMS_ENROLL", date(2026, 12, 22))
-    first, second = [c.window for _, c in world.processed[1:]]
-    assert first == second and first.start == kst(2026, 12, 19)
+    first, second = [world.ops.get(c.run_id)["range_from"] for _, c in world.processed[1:]]
+    assert first == second == kst(2026, 12, 19)
 
 
 def test_values_and_time_zone(world, lms):

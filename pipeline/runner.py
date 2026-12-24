@@ -1,4 +1,5 @@
 """원천을 순서대로 수집하고 실행 기록을 남긴다. 검증과 정제는 process로 받아 실행한다(process.py)."""
+import json
 import logging
 import time
 import traceback
@@ -7,7 +8,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .gate import Mismatch, RefineFailed
-from .raw import ROW_NO, RawRun
+from .ops import AlreadyFinished, LockLost
+from .raw import BUCKET, ROW_NO, RawRun, prefix
 from .sources import (INCREMENTAL, KST, SOURCES, SourceRejected, SourceUnavailable, Window, error_number, midnight_after, parse_employment, parse_industry,
                       read_database, receive)
 
@@ -15,7 +17,7 @@ log = logging.getLogger(__name__)
 RETRY_WAITS = (60, 300, 900)        # 접속 오류는 1분, 5분, 15분 뒤에 다시 시도한다
 DEPENDS = {"HAKSA": (), "HAKSA_GRADE": ("HAKSA",), "LMS": ("HAKSA",), "LMS_ENROLL": ("HAKSA", "LMS"), "EMPLOYMENT": ("HAKSA",), "INDUSTRY": ("HAKSA",)}
 # 실행하지 않은 이유. 실행했다면 실행 기록의 상태(ACCEPTED, BLOCKED, FAILED)를 쓴다
-LOCKED, NOT_STARTED, NO_NEW_FILE = "LOCKED", "NOT_STARTED", "NO_NEW_FILE"
+LOCKED, NOT_STARTED, NO_NEW_FILE, NOT_COLLECTED = "LOCKED", "NOT_STARTED", "NO_NEW_FILE", "NOT_COLLECTED"
 
 
 @dataclass
@@ -29,9 +31,9 @@ class Clock:
 class Collected:
     """검증 단계에 넘기는 값"""
     run_id: str
+    raw: dict           # 원본을 저장한 실행 {as_of, run_id}. 재처리이면 run_id와 다르다
     prefix: str
     files: dict
-    window: Window
     key_check: bool     # 참이면 files에 {표}_KEYS.parquet이 있다
 
 
@@ -51,6 +53,8 @@ class Runner:
         if isinstance(recollect, str) or not set(recollect) <= set(DEPENDS):
             raise ValueError(f"recollect에는 원천 이름의 목록을 넣어야 합니다: {', '.join(DEPENDS)}")
         self._check_date(as_of)
+        if broken := self.unfinished():
+            raise ValueError(f"재처리가 끝나지 않아 {broken}부터 옛 상태로 남아 있습니다. 먼저 {broken}부터 재처리하세요")
         results = {}
         for source, parents in DEPENDS.items():
             if any(results[p] != "ACCEPTED" for p in parents):
@@ -59,7 +63,7 @@ class Runner:
             last = self.ops.last(self.univ.id, source, as_of)
             # 앞 원천보다 먼저 실행된 결과는 옛 학생 명단으로 검사한 것이다. 앞 원천이 실패했다가 나중에 복구돼도 여기서 찾는다
             stale = last and any(self.ops.last(self.univ.id, p, as_of)["seq"] > last["seq"] for p in parents)
-            if last and last["status"] in ("ACCEPTED", "BLOCKED") and not stale and source not in recollect:
+            if last and last["status"] in ("ACCEPTED", "BLOCKED") and not stale and source not in recollect and not self._late_file(source, last):
                 results[source] = last["status"]        # 중단된 실행은 운영자가 승인하거나 다시 수집하라고 해야 한다
             else:
                 results[source] = self.run_source(source, as_of, key_check)
@@ -72,47 +76,135 @@ class Runner:
     # ── 원천 하나 ─────────────────────────────────────────
     def run_source(self, source, as_of, key_check=False):
         self._check_date(as_of)
-        with self.ops.lock(self.univ.id, source) as locked:
-            if not locked:
+        with self.ops.lock(self.univ.id, source) as lock:
+            if not lock:
                 return LOCKED
             latest = self.ops.accepted(self.univ.id, source)
             if latest and latest["as_of"] > as_of:
                 raise ValueError("과거 기준일은 다시 수집할 수 없습니다. 저장된 원본으로 재처리하세요")
             previous = self.ops.accepted(self.univ.id, source, before=as_of)
-            if source == "INDUSTRY" and not self._new_industry_file(previous):
-                return NO_NEW_FILE
+            if source == "INDUSTRY":
+                # 마지막 엑셀을 오늘의 학생 명단으로 다시 검사한다. 새 엑셀이 거부돼도 이 결과를 쓸 수 있게 먼저 한다
+                again = self._refine_again(lock, source, as_of, previous, previous) if previous else NO_NEW_FILE
+                if again == LOCKED or not self._new_industry_file(previous):
+                    return again
             window = Window.of(as_of, previous and previous["as_of"]) if source in INCREMENTAL else None
             key_check = bool(previous) and source in INCREMENTAL and (key_check or self._key_check_due(source, as_of))
-            run_id = self.ops.start(self.univ.id, source, as_of, self.clock.now(), window and window.start, key_check)
-            try:
+
+            def collect(run_id):
                 known = self.known(source, previous["as_of"]) if key_check else None
-                collected = self._collect(source, as_of, run_id, window, known, key_check)
+                return self._collect(source, as_of, run_id, window, known, key_check)
+
+            return self._execute(lock, source, as_of, previous, collect, range_from=window and window.start, key_check=key_check)
+
+    def _execute(self, lock, source, as_of, previous, obtain, approved=None, **values):
+        """실행 1회. obtain(실행 번호)은 정제할 원본을 돌려준다. approved: 같은 원본의 결과를 운영자가 승인한 실행"""
+        try:
+            run_id = self.ops.start(lock, self.univ.id, source, as_of, self.clock.now(), previous, **values)
+        except LockLost:
+            return LOCKED           # 그사이 다른 실행이 시작됐을 수 있다
+        try:
+            collected = obtain(run_id)
+            if "collected_at" not in values:
                 self.ops.update(run_id, collected_at=self.clock.now())
-                status = self.process(source, collected)
-                if status not in ("ACCEPTED", "BLOCKED"):
-                    raise RuntimeError("검증 결과가 올바르지 않습니다")
-                self.ops.update(run_id, status=status, finished_at=self.clock.now())
-                return status
-            except SourceUnavailable as e:
-                return self._fail(run_id, "SOURCE_UNAVAILABLE", str(e))
-            except SourceRejected as e:
-                return self._fail(run_id, "FILE_REJECTED", str(e))
-            except Mismatch as e:
-                return self._fail(run_id, "MISMATCH", str(e))
-            except RefineFailed as e:
-                return self._fail(run_id, "ERROR", str(e))
-            except Exception as e:
-                # 예외의 문구에는 학번 같은 원래 값이 들어 있을 수 있어 종류, 오류 번호, 위치만 남긴다
-                where = traceback.extract_tb(e.__traceback__)[-1]
-                name = " ".join(filter(None, (type(e).__name__, error_number(e))))
-                return self._fail(run_id, "ERROR", f"{name} ({Path(where.filename).name}:{where.lineno})")
+            status, decision = self.process(source, collected), {}
+            if status not in ("ACCEPTED", "BLOCKED"):
+                raise RuntimeError("검증 결과가 올바르지 않습니다")
+            if status == "BLOCKED" and approved and approved["approved_by"]:
+                # 이미 확인하고 승인한 사유뿐이면 다시 묻지 않는다. 건수가 하나라도 다르면 새 사유다
+                if set(self.ops.get(run_id)["blocked_reason"].split("; ")) <= set(approved["blocked_reason"].split("; ")):
+                    status, decision = "ACCEPTED", {k: approved[k] for k in ("approved_by", "approved_reason", "approved_at")}
+            self.ops.update(run_id, status=status, finished_at=self.clock.now(), **decision)
+            return status
+        except SourceUnavailable as e:
+            return self._fail(run_id, "SOURCE_UNAVAILABLE", str(e))
+        except SourceRejected as e:
+            return self._fail(run_id, "FILE_REJECTED", str(e))
+        except Mismatch as e:
+            return self._fail(run_id, "MISMATCH", str(e))
+        except RefineFailed as e:
+            return self._fail(run_id, "ERROR", str(e))
+        except Exception as e:
+            # 예외의 문구에는 학번 같은 원래 값이 들어 있을 수 있어 종류, 오류 번호, 위치만 남긴다
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            name = " ".join(filter(None, (type(e).__name__, error_number(e))))
+            return self._fail(run_id, "ERROR", f"{name} ({Path(where.filename).name}:{where.lineno})")
 
     def _fail(self, run_id, failure, detail):
         log.error("수집 실패 %s %s: %s", run_id, failure, detail)
-        if self.ops.get(run_id)["status"] == "FAILED":
-            return "FAILED"         # 잠금 접속이 끊긴 사이에 다른 실행이 시작되어 이미 INTERRUPTED로 끝난 실행이다
-        self.ops.update(run_id, status="FAILED", failure=failure, failure_detail=detail, finished_at=self.clock.now())
+        try:
+            self.ops.update(run_id, status="FAILED", failure=failure, failure_detail=detail, finished_at=self.clock.now())
+        except AlreadyFinished:
+            # 잠금 접속이 끊긴 사이에 다른 실행이 시작되면 이 실행은 이미 INTERRUPTED로 끝나 있다. 그 밖의 경우는 코드의 오류다
+            if self.ops.get(run_id)["failure"] != "INTERRUPTED":
+                raise
         return "FAILED"
+
+    # ── 저장된 원본으로 다시 정제 ────────────────────────────
+    def reprocess(self, start):
+        """{기준일: {원천: 결과}}. 원천을 다시 읽지 않는다. 뒤의 날짜가 앞의 상태를 이어받으므로 마지막 기준일까지 차례대로 한다.
+        이어받을 상태를 만들지 못한 날에서 멈춘다. 고치거나 승인한 뒤 다시 부르면 된다"""
+        results, day = {}, self.ops.day_after(self.univ.id, start - timedelta(days=1))
+        if day != start:
+            raise ValueError(f"{start}에 저장된 원본이 없습니다")
+        while day:
+            done, stopped = results.setdefault(day, {}), False
+            for source, parents in DEPENDS.items():
+                before = self.ops.accepted_on(self.univ.id, source, day)
+                bases = self._bases(source, day, before)
+                if not bases:
+                    done[source] = NOT_COLLECTED
+                    continue
+                if any(done[p] != "ACCEPTED" for p in parents):
+                    done[source] = NOT_STARTED
+                else:
+                    for base in bases:
+                        done[source] = self._again(source, day, base)
+                after = self.ops.accepted_on(self.univ.id, source, day)
+                stopped |= bool(before) and after["seq"] == before["seq"]
+            day = None if stopped else self.ops.day_after(self.univ.id, day)
+        return results
+
+    def unfinished(self):
+        """재처리가 도중에 멈춰 옛 결과가 남은 첫 기준일. 없으면 None.
+        앞날의 결과가 바뀌었는데 뒤의 날짜가 옛 결과를 이어받은 채이면 멈춘 것이다"""
+        latest, stale, broken, runs = {}, set(), False, self.ops.current(self.univ.id)
+        for r in runs:
+            previous = latest.get(r["source"])
+            if r["previous_run_id"] != (previous and previous["run_id"]):
+                broken = True
+                stale.add(r["as_of"])
+            latest[r["source"]] = r
+        seq = {(r["as_of"], r["source"]): r["seq"] for r in runs}
+        # 멈춘 날에는 앞 원천만 새 결과이고 뒤 원천은 옛 학생 명단으로 검사한 결과다
+        stale |= {day for (day, source), n in seq.items() if any(seq.get((day, p), 0) > n for p in DEPENDS[source])}
+        return min(stale) if broken else None
+
+    def _bases(self, source, day, accepted):
+        """그날 다시 정제할 실행. 승인된 결과가 있으면 뒤의 날짜가 그것을 이어받았다.
+        마지막 기준일이면 승인된 뒤에 다시 수집했다가 중단된 원본도 이어서 한다. 빼면 중단된 사실이 가려진다"""
+        last = self.ops.collected(self.univ.id, source, day)
+        if not accepted or last["seq"] == accepted["seq"] or _raw_id(last) == _raw_id(accepted):
+            return [r for r in (accepted or last,) if r]
+        later = self.ops.accepted(self.univ.id, source)
+        return [accepted, last] if later["as_of"] == day else [accepted]
+
+    def _again(self, source, as_of, base):
+        with self.ops.lock(self.univ.id, source) as lock:
+            if not lock:
+                return LOCKED
+            return self._refine_again(lock, source, as_of, self.ops.accepted(self.univ.id, source, before=as_of), base)
+
+    def _refine_again(self, lock, source, as_of, previous, base):
+        """base가 쓴 원본을 새 실행으로 정제한다. 원본의 수집 정보는 그대로 옮긴다"""
+        raw = self.ops.get(_raw_id(base))
+
+        def reuse(run_id):
+            folder = prefix(source, self.univ.code, raw["as_of"], raw["run_id"])
+            manifest = json.loads(self.raw.get_object(Bucket=BUCKET, Key=folder + "manifest.json")["Body"].read())
+            return Collected(run_id, {"as_of": raw["as_of"].isoformat(), "run_id": raw["run_id"]}, folder, manifest["files"], raw["key_check"])
+        copied = {k: raw[k] for k in ("range_from", "key_check", "file_sha256", "file_received_at", "collected_at")}
+        return self._execute(lock, source, as_of, previous, reuse, approved=base, raw_run_id=raw["run_id"], **copied)
 
     def _key_check_due(self, source, as_of):
         """마지막으로 모든 키를 확인한 기준일 뒤로 일요일이 지났는지. 일요일 실행이 실패하면 다음 날에도 참이다"""
@@ -151,7 +243,7 @@ class Runner:
                 run.put_table(f"{t.name}_KEYS", (*t.keys, t.modified), extract.keys[t.name])
         files = run.finish(source=source, university=self.univ.code, as_of=as_of, run_id=run_id, collected_at=self.clock.now(),
                            range_from=window and window.start, range_to=window and window.end, key_check=key_check)
-        return Collected(run_id, run.prefix, files, window, key_check)
+        return Collected(run_id, {"as_of": as_of.isoformat(), "run_id": run_id}, run.prefix, files, key_check)
 
     def _keep_original(self, run_id, run, file, manifest=None):
         """받은 파일을 검사하기 전에 그대로 남긴다. 거부한 파일도 원인을 찾을 수 있어야 한다"""
@@ -163,10 +255,19 @@ class Runner:
     def _industry_path(self):
         return self.inbox / self.univ.code / "industry" / "industry.xlsx"
 
+    def _late_file(self, source, last):
+        """마지막 엑셀을 다시 쓴 날에 뒤늦게 새 엑셀이 올라왔는지"""
+        reused = source == "INDUSTRY" and last["raw_run_id"] and self.ops.get(last["raw_run_id"])["as_of"] < last["as_of"]
+        return bool(reused) and self._new_industry_file(last)
+
     def _new_industry_file(self, previous):
         """앞 기준일에 승인한 파일과 다른지. 오늘 승인한 파일은 다시 수집할 수 있어야 하므로 비교하지 않는다"""
         path = self._industry_path()
         return path.exists() and not (previous and previous["file_sha256"] == receive(path).sha256)
+
+
+def _raw_id(run):
+    return run["raw_run_id"] or run["run_id"]
 
 
 def blocking_failures(results):

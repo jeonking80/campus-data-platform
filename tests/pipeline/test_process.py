@@ -1,5 +1,6 @@
 """정제 결과를 실행 기록에 연결하는 부분 (VAL-50, 51). 정제 작업은 정해 둔 건수를 돌려주는 대역을 쓴다."""
-import subprocess
+import os
+import sys
 from contextlib import suppress
 from datetime import date
 
@@ -9,7 +10,7 @@ import pytest
 from harness import employment_csv, put_employment
 from pipeline import settings
 from pipeline.gate import RefineFailed
-from pipeline.process import GlueEngine, Processor, results
+from pipeline.process import GlueEngine, Processor
 from pipeline.rules import ORDER
 from test_files import ROWS
 
@@ -204,20 +205,103 @@ def test_approved_by_someone_else_first(linked, lms, monkeypatch):
     assert linked.last("LMS")["approved_by"] == "먼저"
 
 
-def test_refine_error_log_is_private(monkeypatch, tmp_path):
+FAKE_DOCKER = """#!{python} -u
+import json, os, signal, sys
+box = os.environ["FAKE_DOCKER"]
+if sys.argv[1] == "rm":
+    os.kill(int(open(box + "/" + sys.argv[3]).read()), signal.SIGKILL)
+    sys.exit()
+open(box + "/" + sys.argv[sys.argv.index("--name") + 1], "w").write(str(os.getpid()))
+print("Spark를 띄움")
+for line in sys.stdin:
+    n = json.loads(line)["n"]
+    if n < 0:
+        print("2022010001 오류")
+        sys.exit(1)
+    if n > 99:
+        signal.pause()
+    print("기록")
+    print("RESULT " + json.dumps(dict(n=n, pid=os.getpid())))
+"""
+
+
+@pytest.fixture
+def docker(monkeypatch, tmp_path):
+    """docker 명령의 대역. 요청마다 답하고, 음수면 오류로 죽고, 100 이상이면 멈춘다"""
     (tmp_path / ".local").mkdir()
-    log = tmp_path / ".local" / "refine-error.log"
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "docker"
+    program.write_text(FAKE_DOCKER.replace("{python}", sys.executable), encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_DOCKER", str(tmp_path))
+    monkeypatch.setattr(settings, "ROOT", tmp_path)
+    return tmp_path / ".local"
+
+
+def test_engine_keeps_one_job(docker):
+    with GlueEngine() as engine:
+        first, second = engine([{"n": 1}]), engine([{"n": 2}, {"n": 3}])
+        (log,) = docker.iterdir()
+        assert log.stat().st_mode & 0o777 == 0o600
+    assert [r["n"] for r in first + second] == [1, 2, 3] and len({r["pid"] for r in first + second}) == 1
+    assert list(docker.iterdir()) == []         # 잘 끝나면 기록을 남기지 않는다
+
+
+@pytest.mark.parametrize("n", (-1, 100))
+def test_engine_recovers_from_a_dead_job(docker, n):
+    """작업이 죽거나 멈추면 실패로 끝내고, 다음 요청에서 새로 띄운다"""
+    log = docker / "refine-error.log"
     log.write_text("지난 오류")
     log.chmod(0o644)
-    monkeypatch.setattr(settings, "ROOT", tmp_path)
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "2022010001 오류"))
-    with pytest.raises(RefineFailed) as error:
-        GlueEngine()([{}])
-    assert "2022010001" not in str(error.value)
-    assert log.read_text(encoding="utf-8") == "2022010001 오류" and log.stat().st_mode & 0o777 == 0o600
+    with GlueEngine(limit=1) as engine:
+        (before,) = engine([{"n": 1}])
+        with pytest.raises(RefineFailed) as error:
+            engine([{"n": n}])
+        assert "2022010001" not in str(error.value) and log.stat().st_mode & 0o777 == 0o600
+        assert ("2022010001" in log.read_text(encoding="utf-8")) == (n < 0) and "지난 오류" not in log.read_text(encoding="utf-8")
+        assert engine([{"n": 5}])[0]["pid"] != before["pid"]
 
 
-def test_result_lines():
-    assert results('log\nRESULT {"a": 1}\nlog', 1) == [{"a": 1}]
-    with pytest.raises(RefineFailed):
-        results("log", 1)
+@pytest.mark.parametrize("moment", ("시작 전", "실행 중"))
+def test_run_without_its_lock_does_not_start(linked, pg, monkeypatch, moment):
+    """준비하는 사이에 잠금을 잃으면 시작하지 않는다. 다른 실행이 끝났든 아직 하고 있든 같다"""
+    accepted, others = linked.ops.accepted, []
+
+    def interrupted(*args, **kwargs):
+        if "before" not in kwargs:          # 과거 기준일인지 확인한 뒤에 끼어든다
+            return accepted(*args, **kwargs)
+        monkeypatch.setattr(linked.ops, "accepted", accepted)
+        drop_locks(pg)
+        if moment == "시작 전":
+            linked.clock.time = linked.clock.time.replace(day=25)
+            others.append(linked.runner.run_source("HAKSA", NEXT))
+        else:
+            other = linked.ops.lock(1, "HAKSA")
+            others.append(other)
+            linked.ops.start(other.__enter__(), 1, "HAKSA", DAY, linked.clock.now(), None)
+        return accepted(*args, **kwargs)
+    monkeypatch.setattr(linked.ops, "accepted", interrupted)
+    assert linked.runner.run_source("HAKSA", DAY) == "LOCKED"
+    if moment == "시작 전":
+        assert others == ["ACCEPTED"] and linked.last("HAKSA") is None
+    else:
+        assert linked.last("HAKSA")["status"] == "RUNNING"
+        others[0].__exit__(None, None, None)
+
+
+def test_interrupted_run_leaves_no_counts(linked, pg):
+    def replaced():
+        drop_locks(pg)
+        with linked.ops.lock(1, "HAKSA"):
+            pass
+    linked.engine.meanwhile = replaced
+    linked.runner.run_source("HAKSA", DAY)
+    assert linked.ops.counts(linked.last("HAKSA")["run_id"]) == {}
+
+
+def test_failure_after_the_end_is_an_error(linked):
+    """INTERRUPTED가 아닌 이유로 이미 끝난 실행을 또 끝내려 하면 숨기지 않는다"""
+    linked.runner.run_source("HAKSA", DAY)
+    with pytest.raises(RuntimeError, match="이미 끝난"):
+        linked.runner._fail(linked.last("HAKSA")["run_id"], "ERROR", "두 번째")

@@ -72,6 +72,9 @@ class FakeStorage:
         assert Key not in self.files, "저장된 원본을 덮어씀"
         self.files[Key] = Body
 
+    def get_object(self, Bucket, Key):
+        return {"Body": io.BytesIO(self.files[Key])}
+
 
 class FakeHaksa:
     """학사 DB의 대역. 앞의 failures번은 접속하지 못한다"""
