@@ -43,7 +43,8 @@ def final_outcome(is_foreign, quarantined, registration, year, as_of):
     code = registration["outcome_code"] if registration else "UNKNOWN"
     if is_foreign:
         return "EXC_FOREIGN"
-    if quarantined or code == "EXC_FOREIGN":  # 뒤의 조건은 FOREIGN_CONFLICT
+    # 뒤의 조건은 FOREIGN_CONFLICT. 유효한 등록이 있는 졸업자는 격리될 수 없다. 격리로 적혀 있으면 정제가 틀린 것이므로 등록을 믿어 차이를 드러낸다
+    if (quarantined and registration is None) or code == "EXC_FOREIGN":
         return "UNKNOWN_QUARANTINED"
     if code == "UNKNOWN":
         return "UNKNOWN_UNREGISTERED"

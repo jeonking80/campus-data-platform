@@ -46,7 +46,9 @@ def test_example_of_100_graduates(hundred):
 def test_values_are_exact_decimals(hundred):
     """실수로 저장하면 25.8이 25.800000000000001이 된다"""
     rows = hundred.metrics().values()
-    assert {type(r[n]) for r in rows for n in ("numerator", "value")} == {Decimal, type(None)}
+    assert {type(r[n]) for r in rows for n in ("numerator", "value")} == {Decimal, int, type(None)}
+    counts = {r["metric_code"]: str(r["value"]) for r in rows if r["denominator"] is None and r["status"] == "OK"}
+    assert len(counts) == 7 and counts["LOCAL_EMP_COUNT"] == "30" and not [v for v in counts.values() if "." in v]
 
 
 def test_everyone_employed_locally_is_70_percent_when_weighted():
@@ -109,9 +111,9 @@ def test_targets():
 
 def test_met04_a_wrong_query_is_caught(hundred, monkeypatch):
     """미상을 분모에서 빼도록 SQL을 바꾸면 검산이 잡아낸다. 문구에는 인원이 없다"""
-    wrong = metrics.SQL.replace("substr(outcome_code, 1, 4) <> 'EXC_'", "substr(outcome_code, 1, 4) not in ('EXC_', 'UNKN')")
-    assert wrong != metrics.SQL
-    monkeypatch.setattr(metrics, "SQL", wrong)
+    wrong = metrics.FACTS.replace("substr(outcome_code, 1, 4) <> 'EXC_'", "substr(outcome_code, 1, 4) not in ('EXC_', 'UNKN')")
+    assert wrong != metrics.FACTS
+    monkeypatch.setattr(metrics, "FACTS", wrong)
     with pytest.raises(Mismatch, match="EMP_RATE/2026") as e:
         hundred.metrics()
     assert not {"50", "70", "80", "100"} & set(str(e.value).replace("/", " ").replace(",", " ").split())
@@ -328,6 +330,7 @@ def test_met03_random_campuses(block):
 def test_compare_finds_extra_missing_and_repeated_rows(hundred):
     con = hundred.connect()
     rows, checked = metrics.calculate(con, "GAON", DAY, 0), metrics.audit(metrics._rows(con), "GAON", BUSAN, DAY, metrics.formulas()[1])
+    checked[metrics.QUARANTINED_GRADUATES] = ("OK", 0, None, 0)
     metrics.compare(rows, checked)
     key = ("LOCAL_EMP_COUNT", 2026, "*", "*")
     one = next(r for r in rows if r["metric_code"] == key[0])
@@ -337,6 +340,30 @@ def test_compare_finds_extra_missing_and_repeated_rows(hundred):
             metrics.compare(wrong_rows, wrong_checked)
     with pytest.raises(Mismatch, match="둘 이상"):
         metrics.compare([*rows, one], checked)
+    # 빠진 행 하나와 겹친 행 하나가 서로 가려 주지 않는다
+    quarantined = next(r for r in rows if r["metric_code"] == "GRAD_QUARANTINED_COUNT")
+    with pytest.raises(Mismatch, match="둘 이상"):
+        metrics.compare([{**one, "value": 99}, *(r for r in rows if r is not quarantined)], checked)
+    for wrong in ({"value": 999}, {"ref_year": 2026}):
+        with pytest.raises(Mismatch, match="GRAD_QUARANTINED_COUNT"):
+            metrics.compare([{**r, **wrong} if r is quarantined else r for r in rows], checked)
+
+
+def test_quarantine_mark_on_a_valid_registration_is_caught():
+    """유효한 등록이 있는 졸업자를 정제가 '미상(격리)'으로 잘못 적으면 검산이 드러낸다"""
+    c = Campus()
+    crowd(c, 5, JOB, BUSAN)
+    con = c.connect()
+    con.execute("update graduate_outcome set outcome_code = 'UNKNOWN_QUARANTINED', work_sido_code = null")
+    with pytest.raises(Mismatch, match="EMP_RATE/2026"):
+        metrics.calculate(con, "GAON", DAY, 0)
+
+
+def test_formula_without_departments_and_no_formula():
+    c = Campus()
+    c.intern(c.student())
+    m = c.metrics(versions={1: {k: v for k, v in metrics.formulas()[1].items() if k != "internship_departments"}})
+    assert m("INTERN_WEIGHTED_RATE") == UNKNOWN and m("INTERN_STUDENT_RATE") == (1, 1, 100.0) and not c.metrics(versions={})
 
 
 def test_load_reads_only_the_given_run(tmp_path, hundred):

@@ -104,11 +104,11 @@ class School:
         return dict(map(one, items))
 
     def metrics(self, day):
-        """그날의 지표. 집계와 검산이 다르면 실패한다"""
+        """그날의 지표. 집계나 숨길 목록이 검산과 다르면 실패한다"""
         runs = {s: {"as_of": day.isoformat(), "run_id": r} for s, r in self.runs(day).items()}
         metrics.load(self.con, f"s3://lake-refined/{self.prefix}", self.univ.code, runs)
-        rows = metrics.calculate(self.con, self.univ.code, day, self.ops.get(runs["HAKSA"]["run_id"])["graduate_quarantined"])
-        return sorted(rows, key=lambda r: [r[c] for c in ("metric_code", "ref_year", "department_key", "segment")])
+        rows = metrics.public(self.con, self.univ.code, day, self.ops.get(runs["HAKSA"]["run_id"])["graduate_quarantined"])
+        return sorted(rows, key=lambda r: [r[c] for c in ("formula_version", "metric_code", "ref_year", "department_key", "segment")])
 
     def runs(self, day):
         return {s: self.ops.last(self.univ.id, s, day)["run_id"] for s in DEPENDS}

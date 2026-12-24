@@ -81,7 +81,8 @@ class Campus:
             columns = [(c.name, metrics._type(c.kind)) for r in rules.RULES.values() if r.table == table for c in r.columns if not c.pii] or [c.split() for c in OUTCOME.split(", ")]
             con.execute(f"create temp table {table} ({', '.join(f'{n} {t}' for n, t in columns)})")
             if rows[table]:
-                con.executemany(f"insert into {table} values ({', '.join('?' for _ in columns)})", [[r.get(n) for n, _ in columns] for r in rows[table]])
+                # 한 줄씩 넣으면 무작위 시험이 몇 배 느리다
+                con.execute(f"insert into {table} select {', '.join(f'unnest(?::{t}[])' for _, t in columns)}", [[r.get(n) for r in rows[table]] for n, _ in columns])
         return con
 
     def metrics(self, as_of=DAY, quarantined=0, versions=None):

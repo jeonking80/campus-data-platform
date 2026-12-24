@@ -192,6 +192,22 @@ def test_met03_val30_metrics(world, measured, name, univ):
 
 
 @pytest.mark.parametrize("univ", UNIVS)
+@pytest.mark.parametrize("name", SETS)
+def test_sup_hidden_people_are_really_few_or_needed(world, measured, name, univ):
+    """SUP-01: 전체 데이터에서도 숨길 목록이 검산과 같다. 졸업자, 확보 인원, 취업대상자, 취업자에 1~4명이 있는 학과는 빠짐없이 숨긴다"""
+    con = lake.connect(f"127.0.0.1:{S3_PORT}", ENV["S3_AGGREGATOR_ACCESS_KEY"], ENV["S3_AGGREGATOR_SECRET_KEY"])
+    metrics.load(con, f"s3://lake-refined/{world.place}", univ, {s: {"as_of": DAY, "run_id": name} for s in SOURCES})
+    rows = metrics.public(con, univ, date.fromisoformat(DAY), world.counts[name, univ]["graduate_quarantined"])
+    shown = {(r["metric_code"], r["ref_year"], r["department_key"], r["segment"]): r for r in rows}
+    assert shown.keys() == measured[name, univ].keys() and all(r == measured[name, univ][k] for k, r in shown.items() if r["status"] != "SUPPRESSED")
+    for year in (2024, 2025, 2026):
+        for dept, c in expected(world, name, univ)["employment"][str(year)].items():
+            people = (c["graduates"], c["graduates"] - c["unknown_unregistered"] - c["unknown_quarantined"], c["graduates"] - c["excluded"], c["employed"])
+            if any(0 < n < 5 for n in people):
+                assert shown["EMP_RATE", year, dept, "*"]["status"] == shown["EMP_INFO_RATE", year, dept, "*"]["status"] == "SUPPRESSED", (year, dept)
+
+
+@pytest.mark.parametrize("univ", UNIVS)
 def test_s1_does_not_change_the_metrics(measured, univ):
     """시나리오 1: 중복 3건과 없는 학번 2건은 격리되고 지표는 그대로이다"""
     assert measured["S1", univ] == measured["CLEAN", univ] != measured["ERR", univ]

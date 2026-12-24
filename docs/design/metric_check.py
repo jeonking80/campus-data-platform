@@ -115,7 +115,8 @@ def suppress(cells):
     1) 항목 중 하나라도 1~4명이면 숨긴다. 이런 칸의 수를 k라고 한다.
     2) 숨긴 칸이 있으면 고정 순서대로 보이는 칸을 하나씩 더 숨긴다. 모든 항목이 0명인 칸은 건너뛴다.
     3) 더 숨긴 칸의 수를 m이라 할 때, 모든 항목에서 숨긴 칸의 합계가 4k+5m명 이상이면 멈춘다.
-       전체 합계가 0명인 항목은 확인하지 않는다. 끝까지 안 되면 합계를 숨긴다.
+       전체 합계가 0명인 항목은 확인하지 않는다. 끝까지 안 되면 합계와 모든 칸(0명인 칸도)을 숨긴다.
+    1)로 숨긴 합계가 이미 크더라도 적어도 한 칸은 더 숨긴다. 한 칸만 숨기면 합계에서 빼서 알 수 있다.
     """
     hidden = {k for k, sizes in cells.items() if any(0 < n < MIN_SIZE for n in sizes)}
     if not hidden:
@@ -127,7 +128,7 @@ def suppress(cells):
         enough += MIN_SIZE
         if all(sum(cells[k][i] for k in hidden) >= enough for i in items):
             return hidden, False
-    return hidden, True
+    return set(cells), True
 
 
 # 대학 전체 지표의 묶음: (계열, 지표, 확인하는 인원)
@@ -261,6 +262,9 @@ def main():
         {"X": (0, 6, 0, 2), "Y": (0, 6, 0, 6), "Z": (50, 20, 20, 15), "W": (60, 30, 30, 20)})[0]), ["X", "Y", "Z"])
     eq("모두 0명인 칸은 건너뜀", sorted(suppress({"C": (3, 3, 2), "O": (0, 0, 0), "B": (12, 10, 9), "A": (40, 35, 20)})[0]), ["B", "C"])
     eq("전체가 0명인 항목은 확인하지 않음", suppress({"C": (3, 3, 0), "B": (12, 10, 0), "A": (40, 35, 0)}), ({"B", "C"}, False))
+
+    eq("한 칸만으로 기준을 채워도 한 칸은 더 숨김", sorted(suppress({"C": (4,), "B": (30,), "A": (40,)})[0]), ["B", "C"])
+    eq("합계를 숨기면 0명인 칸도 숨김", suppress({"O": (0,), "C": (4,)}), ({"O", "C"}, True))
 
     # 대학 전체 지표의 묶음
     few = employment([(False, "EMP_HEALTH_INS", "KR-26")] * 46 + [(False, "EMP_HEALTH_INS", "KR-11")] * 2
