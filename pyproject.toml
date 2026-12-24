@@ -13,9 +13,9 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]
 # 정제 규칙의 시험용. Glue 5.0 이미지와 같은 Spark 버전이고 Java 17이 필요하다
-spark = ["pyspark==3.5.4", "pytest-xdist"]
+spark = ["pyspark==3.5.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

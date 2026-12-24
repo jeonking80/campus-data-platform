@@ -51,10 +51,10 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "pytest-xdist" },
 ]
 spark = [
     { name = "pyspark" },
-    { name = "pytest-xdist" },
 ]
 
 [package.metadata]
@@ -68,11 +68,11 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest" }]
-spark = [
-    { name = "pyspark", specifier = "==3.5.4" },
+dev = [
+    { name = "pytest" },
     { name = "pytest-xdist" },
 ]
+spark = [{ name = "pyspark", specifier = "==3.5.4" }]
 
 [[package]]
 name = "cffi"
