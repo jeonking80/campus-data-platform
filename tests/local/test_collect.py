@@ -62,7 +62,16 @@ def ops_db():
 
 @pytest.fixture(scope="module", autouse=True)
 def drop_test_schemas():
-    yield
+    """TEST_ 스키마는 하나뿐이라 두 시험을 함께 돌리면 데이터가 섞인다. 다른 시험이 쓰고 있으면 시작하지 않는다"""
+    with load.lms_admin(ENV) as only:
+        if not only.execute("select pg_try_advisory_lock(20264)").fetchone()[0]:
+            pytest.fail("다른 로컬 시험이 TEST_ 스키마를 쓰고 있습니다. 끝난 뒤 다시 실행하세요")
+        only.commit()
+        yield
+        remove_test_schemas()
+
+
+def remove_test_schemas():
     with load.oracle_admin(ENV) as oracle, load.lms_admin(ENV) as lms:
         for name in (f"TEST_{u}" for u in UNIVS):
             for user in (f"{name}_HAKSA", load.reader(name)):
