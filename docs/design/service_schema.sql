@@ -192,11 +192,13 @@ create table svc.metric_value (
   ref_year smallint not null,       -- 0: 연도 구분 없음 (GRAD_QUARANTINED_COUNT)
   department_key text not null default '*',            -- '*': 대학 전체
   department_name text,
-  segment text not null default '*',                   -- 예: 현장실습 참여/미참여
+  segment text not null default '*',                   -- 현장실습 참여 INTERN, 미참여 NO_INTERN
   status text not null check (status in ('OK','SUPPRESSED','NOT_COMPUTABLE')),
   numerator numeric, denominator numeric, value numeric,
   target_value numeric, base_year smallint, base_value numeric,      -- 산학협력 엑셀의 '사업목표' 시트에서만 온다
   target_state text not null default 'NONE' check (target_state in ('NONE','SET','VERSION_MISMATCH')),   -- NONE: 시트에 없는 지표
+  period_state text check (period_state in ('PROVISIONAL','IN_PROGRESS','FINAL')),                       -- 잠정, 진행 중. 지표 정의서 2장
+  check ((ref_year = 0) = (period_state is null)),
   check (target_state = 'SET' or (target_value is null and base_year is null and base_value is null)),
   primary key (release_id, metric_code, formula_version, ref_year, department_key, segment),
   foreign key (release_id, university_id) references svc.release (release_id, university_id) on delete cascade,
@@ -370,7 +372,7 @@ begin
   end loop;
 end $$;
 
--- ── 7. 달성률·증가율 뷰 ─────────────────────────────────────────
+-- ── 7. 달성률·증가율·전년 비교 뷰 ─────────────────────────────────────────
 -- 산식은 지표 정의서 6장. 화면, 보고서, AI가 모두 이 뷰를 쓴다. security_invoker가 없으면 RLS를 우회한다.
 create view svc.metric_progress with (security_invoker = true) as
 select m.*,
@@ -379,9 +381,15 @@ select m.*,
   case when a.achievement_pct >= 100 then 'ACHIEVED' when a.achievement_pct >= 80 then 'IN_PROGRESS' when a.achievement_pct < 80 then 'AT_RISK' end as achievement_level,
   case when m.target_state = 'NONE' then 'NOT_APPLICABLE' when m.status <> 'OK' then m.status when m.base_value > 0 then 'OK' else 'NOT_COMPUTABLE' end as growth_status,
   case when m.status = 'OK' and m.base_value > 0 then round((m.value - m.base_value) * 100 / m.base_value, 1) end as growth_pct,
-  case when m.status = 'OK' and m.base_value > 0 then m.value - m.base_value end as growth_diff
+  case when m.status = 'OK' and m.base_value > 0 then m.value - m.base_value end as growth_diff,
+  -- 전년 비교는 같은 산식 버전끼리만 한다. 두 해 중 하나라도 비공개이면 비공개
+  case when m.ref_year = 0 then 'NOT_APPLICABLE' when 'SUPPRESSED' in (m.status, y.status) then 'SUPPRESSED'
+    when m.status = 'OK' and y.status = 'OK' then 'OK' else 'NOT_COMPUTABLE' end as yoy_status,
+  m.value - y.value as yoy_diff
 from svc.metric_value m
-cross join lateral (select case when m.status = 'OK' and m.target_value > 0 then round(m.value * 100 / m.target_value, 1) end) a(achievement_pct);
+cross join lateral (select case when m.status = 'OK' and m.target_value > 0 then round(m.value * 100 / m.target_value, 1) end) a(achievement_pct)
+left join svc.metric_value y on y.release_id = m.release_id and y.metric_code = m.metric_code and y.formula_version = m.formula_version
+  and y.ref_year = m.ref_year - 1 and y.department_key = m.department_key and y.segment = m.segment;
 
 -- ── 8. 권한 ────────────────────────────────────────────────────
 revoke all on all functions in schema svc from public;

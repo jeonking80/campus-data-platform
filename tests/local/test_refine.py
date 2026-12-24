@@ -20,7 +20,7 @@ import spec_check as spec
 from conftest import BUCKETS, ENV, S3_PORT, s3_client
 from generator import load
 from generator.__main__ import generate
-from pipeline import raw, rules, settings
+from pipeline import lake, metrics, raw, rules, settings
 from pipeline.gate import blocked, reconcile
 from pipeline.process import GlueEngine, Processor
 from pipeline.runner import DEPENDS, Clock, Runner
@@ -28,13 +28,13 @@ from pipeline.sources import KST, SOURCES, Oracle, Postgres, midnight_after
 from test_collect import Storage, drop_test_schemas, ops_db  # noqa: F401
 
 pytestmark = pytest.mark.local
-UNIVS, DAY = ("GAON", "NURI"), "2026-12-23"
+UNIVS, DAY, SETS = ("GAON", "NURI"), "2026-12-23", ("CLEAN", "S1", "ERR")
 
 
 @pytest.fixture(scope="module")
 def data(tmp_path_factory):
     folder = tmp_path_factory.mktemp("data")
-    generate(folder, ("CLEAN", "ERR"))
+    generate(folder, ("CLEAN", "S1", "ERR"))
     return folder
 
 
@@ -75,11 +75,11 @@ class World:
 
 @pytest.fixture(scope="module")
 def world(data, place, filesystem, admin):
-    """대학마다 Glue 작업 한 번에 두 세트의 모든 원천을 정제한다"""
+    """대학마다 Glue 작업 한 번에 세 세트의 모든 원천을 정제한다"""
     w, client = World(data, place, filesystem), s3_client("COLLECTOR")
 
     def run(univ):
-        requests = [q for name in ("CLEAN", "ERR") for q in w.put(client, name, univ)]
+        requests = [q for name in SETS for q in w.put(client, name, univ)]
         with GlueEngine(place) as engine:
             return univ, requests, engine(requests)
 
@@ -96,7 +96,7 @@ def expected(world, name, univ):
 
 
 @pytest.mark.parametrize("univ", UNIVS)
-@pytest.mark.parametrize("name", ("CLEAN", "ERR"))
+@pytest.mark.parametrize("name", SETS)
 def test_counts(world, name, univ):
     counts, answer = world.counts[name, univ], expected(world, name, univ)
     assert set(answer["tables"]) == set(rules.RULES)
@@ -141,7 +141,7 @@ def test_val31_quarantine_equals_the_injections(world, univ):
 
 
 @pytest.mark.parametrize("univ", UNIVS)
-@pytest.mark.parametrize("name", ("CLEAN", "ERR"))
+@pytest.mark.parametrize("name", SETS)
 def test_graduate_outcomes_equal_the_answer(world, name, univ):
     """졸업연도와 학과마다 판정한 인원이 정답과 같다. 비율과 비공개 처리는 지표 작업에서 확인한다"""
     counts, home = {}, rules.load(univ)["sido"]
@@ -156,6 +156,45 @@ def test_graduate_outcomes_equal_the_answer(world, name, univ):
     answer = expected(world, name, univ)["employment"]
     assert {y: {d: {k: v for k, v in c.items() if v} for d, c in v.items()} for y, v in answer.items()} == {y: {d: dict(c) for d, c in v.items()} for y, v in counts.items()}
     assert len(rows) == len({r["student_key"] for r in rows})
+
+
+@pytest.fixture(scope="module")
+def measured(world):
+    """세트와 대학마다 지표. 집계 계정으로 읽는다. calculate는 집계와 독립 검산이 하나라도 다르면 실패한다"""
+    con, found = lake.connect(f"127.0.0.1:{S3_PORT}", ENV["S3_AGGREGATOR_ACCESS_KEY"], ENV["S3_AGGREGATOR_SECRET_KEY"]), {}
+    for name in SETS:
+        for univ in UNIVS:
+            metrics.load(con, f"s3://lake-refined/{world.place}", univ, {s: {"as_of": DAY, "run_id": name} for s in SOURCES})
+            rows = metrics.calculate(con, univ, date.fromisoformat(DAY), world.counts[name, univ]["graduate_quarantined"])
+            found[name, univ] = {(r["metric_code"], r["ref_year"], r["department_key"], r["segment"]): r for r in rows}
+    return found
+
+
+@pytest.mark.parametrize("univ", UNIVS)
+@pytest.mark.parametrize("name", SETS)
+def test_met03_val30_metrics(world, measured, name, univ):
+    """MET-03: 집계와 검산이 같다. VAL-30: 취업 지표의 분자와 분모는 생성기의 정답에서 구한 값과도 같다"""
+    found, answer = measured[name, univ], expected(world, name, univ)
+    codes = set(rules.load(univ)["codes"]["metric"].values())
+    assert len(codes) == 15 and {k[0] for k in found} == codes | {"GRAD_QUARANTINED_COUNT", "UNREGISTERED_COUNT", "QUARANTINED_COUNT", "SIDO_UNKNOWN_COUNT"}
+    # 졸업 기간이 끝나지 않은 2027년은 정답에는 있지만 계산하지 않는다
+    assert {k[1] for k in found if k[0] == "EMP_RATE"} == {2024, 2025, 2026} == {int(y) for y in answer["employment"]} - {2027}
+    for year in (2024, 2025, 2026):
+        for dept, c in answer["employment"][str(year)].items():
+            target, known = c["graduates"] - c["excluded"], c["graduates"] - c["unknown_unregistered"] - c["unknown_quarantined"]
+            want = {"EMP_RATE": (c["employed"], target), "EMP_INFO_RATE": (known, c["graduates"])}
+            if dept == "*":
+                want |= {"LOCAL_EMP_COUNT": (c["local"], None), "LOCAL_SETTLE_RATE": (c["local"], c["employed"]), "LOCAL_EMP_RATE": (c["local"], target),
+                         "OUTSIDE_EMP_RATE": (c["outside"], target), "WEIGHTED_EMP_RATE": (Decimal(7 * c["local"] + 3 * c["outside"]) / 10, target),
+                         "UNREGISTERED_COUNT": (c["unknown_unregistered"], None), "QUARANTINED_COUNT": (c["unknown_quarantined"], None), "SIDO_UNKNOWN_COUNT": (c["sido_unknown"], None)}
+            assert {code: (found[code, year, dept, "*"]["numerator"], found[code, year, dept, "*"]["denominator"]) for code in want} == want, (year, dept)
+    assert found["GRAD_QUARANTINED_COUNT", 0, "*", "*"]["value"] == answer["graduate_quarantined"]
+
+
+@pytest.mark.parametrize("univ", UNIVS)
+def test_s1_does_not_change_the_metrics(measured, univ):
+    """시나리오 1: 중복 3건과 없는 학번 2건은 격리되고 지표는 그대로이다"""
+    assert measured["S1", univ] == measured["CLEAN", univ] != measured["ERR", univ]
 
 
 @pytest.mark.parametrize("univ", UNIVS)

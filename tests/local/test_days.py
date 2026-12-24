@@ -15,10 +15,10 @@ import pyarrow.dataset as ds
 import pytest
 
 import spec_check as spec
-from conftest import ENV, s3_client
+from conftest import ENV, S3_PORT, s3_client
 from generator import load
 from generator.timeline import DAYS, collected_at
-from pipeline import rules, settings
+from pipeline import lake, metrics, rules, settings
 from pipeline.process import GlueEngine, Processor
 from pipeline.runner import DEPENDS, Clock, Runner
 from pipeline.sources import KST, SOURCES, Oracle, Postgres
@@ -37,6 +37,7 @@ class School:
         self.answer = json.loads((self.data / "expected.json").read_text(encoding="utf-8"))["universities"][univ]
         with psycopg.connect(**ops_db.login) as con:
             con.execute("delete from pipeline_run where university_id = %s", (self.univ.id,))
+        self.con = lake.connect(f"127.0.0.1:{S3_PORT}", ENV["S3_AGGREGATOR_ACCESS_KEY"], ENV["S3_AGGREGATOR_SECRET_KEY"])
         self.processor = Processor(self.univ, ops_db, self.engine, filesystem, self.prefix)
         haksa = Oracle(**load.haksa_login(ENV, self.name), schema=f"{self.name}_HAKSA")
         self.runner = Runner(self.univ, ops_db, Storage(self.prefix), haksa, Postgres(load.lms_login(ENV, self.name), self.name.lower()), inbox,
@@ -102,6 +103,13 @@ class School:
         items += [(d, "lake-refined", "graduate_outcome", "EMPLOYMENT") for d in days] + [(d, "lake-pii", "student", "HAKSA") for d in days]
         return dict(map(one, items))
 
+    def metrics(self, day):
+        """그날의 지표. 집계와 검산이 다르면 실패한다"""
+        runs = {s: {"as_of": day.isoformat(), "run_id": r} for s, r in self.runs(day).items()}
+        metrics.load(self.con, f"s3://lake-refined/{self.prefix}", self.univ.code, runs)
+        rows = metrics.calculate(self.con, self.univ.code, day, self.ops.get(runs["HAKSA"]["run_id"])["graduate_quarantined"])
+        return sorted(rows, key=lambda r: [r[c] for c in ("metric_code", "ref_year", "department_key", "segment")])
+
     def runs(self, day):
         return {s: self.ops.last(self.univ.id, s, day)["run_id"] for s in DEPENDS}
 
@@ -110,11 +118,14 @@ def follow(school):
     """한 대학의 7일과 재처리"""
     try:
         school.start()
+        measured = {}
         for previous, day in zip((None, *DAYS), DAYS):
             if previous:
                 school.go_on(previous, day)
             assert school.runner.run_day(day) == GOOD, day
             school.check(day)
+            measured[day] = school.metrics(day)
+        assert measured[DAYS[0]] != measured[LAST]
         days = [d for d in DAYS if d >= SUNDAY]
         want, before = school.hashes(*days), {d: school.runs(d) for d in days}
 
@@ -127,7 +138,7 @@ def follow(school):
         shutil.rmtree(school.inbox / school.univ.code)
         assert school.runner.reprocess(SUNDAY) == {d: GOOD for d in days}
         assert all(school.runs(d)[s] != before[d][s] for d in days for s in DEPENDS)
-        assert school.hashes(*days) == want
+        assert school.hashes(*days) == want and {d: school.metrics(d) for d in days} == {d: measured[d] for d in days}
 
         # RUN-01: 마지막 날을 두 번 더 한다. RUN-06: 그 가운데 한 번은 성적을 쓰는 도중에 강제로 끝낸다
         kept, stop = school.runs(LAST), threading.Event()
@@ -144,7 +155,7 @@ def follow(school):
         last = {k: v for k, v in want.items() if k[0] == LAST}
         for _ in range(2):
             assert school.runner.reprocess(LAST) == {LAST: GOOD}
-            assert school.hashes(LAST) == last
+            assert school.hashes(LAST) == last and school.metrics(LAST) == measured[LAST]
         assert school.runner.unfinished() is None
     finally:
         school.engine.close()

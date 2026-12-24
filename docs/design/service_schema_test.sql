@@ -108,14 +108,14 @@ begin;
   select t.ctx(1,null,null) \g /dev/null
   insert into svc.release values ('r1-gaon',1,'2026-12-23');
   insert into svc.published_university values (1,'r1-gaon','2026-12-23','SUCCEEDED');
-  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,numerator,denominator,value)
-    values ('r1-gaon',1,'EMP_RATE',1,2026,'*','OK',60,100,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D1','OK',30,50,60), ('r1-gaon',1,'EMP_RATE',1,2026,'D2','SUPPRESSED',null,null,null);
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,department_key,status,numerator,denominator,value)
+    values ('r1-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','*','OK',60,100,60), ('r1-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D1','OK',30,50,60), ('r1-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D2','SUPPRESSED',null,null,null);
   -- 달성률·증가율 뷰 확인용. 뒤의 조회 건수에 섞이지 않도록 되돌린다
   savepoint progress;
-  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_state,target_value,base_year,base_value) values
-    ('r1-gaon',1,'M1',1,2026,'OK',92.0,'SET',90,2025,60), ('r1-gaon',1,'M2',1,2026,'OK',54.0,'SET',60,2025,60), ('r1-gaon',1,'M3',1,2026,'OK',179.9,'SET',0,2025,200),
-    ('r1-gaon',1,'M4',1,2026,'SUPPRESSED',null,'SET',90,2025,60), ('r1-gaon',1,'M5',1,2026,'NOT_COMPUTABLE',null,'SET',90,2025,60), ('r1-gaon',1,'M6',1,2026,'OK',1,'VERSION_MISMATCH',null,null,null),
-    ('r1-gaon',1,'M7',1,2026,'OK',1,'NONE',null,null,null), ('r1-gaon',1,'M8',1,2026,'SUPPRESSED',null,'NONE',null,null,null);
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,status,value,target_state,target_value,base_year,base_value) values
+    ('r1-gaon',1,'M1',1,2026,'PROVISIONAL','OK',92.0,'SET',90,2025,60), ('r1-gaon',1,'M2',1,2026,'PROVISIONAL','OK',54.0,'SET',60,2025,60), ('r1-gaon',1,'M3',1,2026,'PROVISIONAL','OK',179.9,'SET',0,2025,200),
+    ('r1-gaon',1,'M4',1,2026,'PROVISIONAL','SUPPRESSED',null,'SET',90,2025,60), ('r1-gaon',1,'M5',1,2026,'PROVISIONAL','NOT_COMPUTABLE',null,'SET',90,2025,60), ('r1-gaon',1,'M6',1,2026,'PROVISIONAL','OK',1,'VERSION_MISMATCH',null,null,null),
+    ('r1-gaon',1,'M7',1,2026,'PROVISIONAL','OK',1,'NONE',null,null,null), ('r1-gaon',1,'M8',1,2026,'PROVISIONAL','SUPPRESSED',null,'NONE',null,null,null);
   set local role app_user;
   select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
   select t.eq('달성률·증가율이 참조 계산과 다른 행', (select count(*) from (values
@@ -125,14 +125,28 @@ begin;
       ('M8','NOT_APPLICABLE',null,null,'NOT_APPLICABLE',null,null)) e(metric_code, a, b, c, d, f, g)
     left join svc.metric_progress p using (metric_code)
     where (p.achievement_status, p.achievement_pct, p.achievement_level, p.growth_status, p.growth_pct, p.growth_diff) is distinct from (e.a, e.b, e.c, e.d, e.f, e.g)), 0);
+  set local role publisher; select t.ctx(1,null,null) \g /dev/null
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,department_key,status,value) values
+    ('r1-gaon',1,'Y1',1,2025,'FINAL','*','OK',62.5), ('r1-gaon',1,'Y1',1,2026,'PROVISIONAL','*','OK',60.0), ('r1-gaon',1,'Y1',1,2026,'PROVISIONAL','D1','OK',70.0),
+    ('r1-gaon',1,'Y2',1,2025,'FINAL','*','SUPPRESSED',null), ('r1-gaon',1,'Y2',1,2026,'PROVISIONAL','*','OK',60.0),
+    ('r1-gaon',1,'Y3',1,2025,'FINAL','*','OK',60.0), ('r1-gaon',1,'Y3',1,2026,'PROVISIONAL','*','SUPPRESSED',null),
+    ('r1-gaon',1,'Y4',1,2025,'FINAL','*','NOT_COMPUTABLE',null), ('r1-gaon',1,'Y4',1,2026,'PROVISIONAL','*','OK',60.0),
+    ('r1-gaon',1,'Y5',1,2025,'FINAL','*','OK',60.0), ('r1-gaon',1,'Y5',2,2026,'PROVISIONAL','*','OK',60.0),
+    ('r1-gaon',1,'Y6',1,2025,'FINAL','*','SUPPRESSED',null), ('r1-gaon',1,'Y6',1,2026,'PROVISIONAL','*','NOT_COMPUTABLE',null), ('r1-gaon',1,'Y7',1,0,null,'*','OK',3);
+  set local role app_user; select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
+  select t.eq('전년 비교가 정의서와 다른 행 (Y5는 산식 버전이 다름)', (select count(*) from (values ('Y1','*','OK',-2.5), ('Y1','D1','NOT_COMPUTABLE',null), ('Y2','*','SUPPRESSED',null),
+      ('Y3','*','SUPPRESSED',null), ('Y4','*','NOT_COMPUTABLE',null), ('Y5','*','NOT_COMPUTABLE',null), ('Y6','*','SUPPRESSED',null), ('Y7','*','NOT_APPLICABLE',null)) e(metric_code, department_key, a, b)
+    left join svc.metric_progress p on p.metric_code = e.metric_code and p.department_key = e.department_key and p.ref_year <> 2025
+    where (p.yoy_status, p.yoy_diff) is distinct from (e.a, e.b)), 0);
   select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
   select t.eq('다른 대학 관리자에게 달성률 뷰도 보이지 않음', (select count(*) from svc.metric_progress where university_id = 1), 0);
   select t.ctx(1,1,'STUDENT', t.k('s',1,10)) \g /dev/null
   select t.eq('학생에게 달성률 뷰도 보이지 않음', (select count(*) from svc.metric_progress), 0);
   rollback to savepoint progress;
-  select t.fails('시트에 없는 지표에 목표값 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value,target_value) values ('r1-gaon',1,'M9',1,2026,'OK',1,90)$q$, '23514');
-  select t.fails('값이 없는 정상 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status) values ('r1-gaon',1,'M9',1,2026,'OK')$q$, '23514');
-  select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'D3','SUPPRESSED',3)$q$, '23514');
+  select t.fails('시트에 없는 지표에 목표값 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,status,value,target_value) values ('r1-gaon',1,'M9',1,2026,'PROVISIONAL','OK',1,90)$q$, '23514');
+  select t.fails('연도가 있는데 상태가 없는 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,value) values ('r1-gaon',1,'M9',1,2026,'OK',1)$q$, '23514');
+  select t.fails('값이 없는 정상 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,status) values ('r1-gaon',1,'M9',1,2026,'PROVISIONAL','OK')$q$, '23514');
+  select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D3','SUPPRESSED',3)$q$, '23514');
   insert into svc.pipeline_run values ('run1',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,5,0,now(),now(),null);
   select t.fails('대조가 맞지 않는 승인 거부', $q$insert into svc.pipeline_run values ('run2',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,4,0,now(),now(),null)$q$, '23514');
   -- 건수가 하나라도 비면 비교 결과가 NULL이 되어 제약을 통과할 수 있으므로 열마다 확인한다
@@ -146,7 +160,7 @@ begin;
   select t.ctx(2,null,null) \g /dev/null
   insert into svc.release values ('r1-nuri',2,'2026-12-23');
   insert into svc.published_university values (2,'r1-nuri','2026-12-23','SUCCEEDED');
-  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,status,numerator,denominator,value) values ('r1-nuri',2,'EMP_RATE',1,2026,'OK',1,2,50);
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,status,numerator,denominator,value) values ('r1-nuri',2,'EMP_RATE',1,2026,'PROVISIONAL','OK',1,2,50);
 commit;
 select t.fails('게시 계정이 전환 시각을 직접 수정 거부', 'update svc.published_state set switched_at = ''-infinity''', '42501');
 select t.fails('비어 있는 슬롯으로 전환 거부', $q$select svc.switch_active_slot('a')$q$, 'P0001');
@@ -163,8 +177,8 @@ commit;
 \echo '── 같은 기준일 다시 게시'
 begin; select t.ctx(1,null,null) \g /dev/null
   insert into svc.release values ('r2-gaon',1,'2026-12-23');
-  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,department_key,status,numerator,denominator,value)
-    values ('r2-gaon',1,'EMP_RATE',1,2026,'*','OK',61,100,61), ('r2-gaon',1,'EMP_RATE',1,2026,'D1','OK',31,50,62), ('r2-gaon',1,'EMP_RATE',1,2026,'D2','SUPPRESSED',null,null,null);
+  insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,department_key,status,numerator,denominator,value)
+    values ('r2-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','*','OK',61,100,61), ('r2-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D1','OK',31,50,62), ('r2-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D2','SUPPRESSED',null,null,null);
   update svc.published_university set release_id='r2-gaon', last_attempt_at=now();
   delete from svc.release where release_id='r1-gaon';
 commit;
