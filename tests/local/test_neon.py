@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.local, pytest.mark.skipif(not URL, reason=".env에 NEO
 
 @pytest.fixture(scope="module")
 def both():
-    """같은 문장들을 두 DB에서 한 트랜잭션으로 실행하고 되돌린다. 결과는 문장마다 [[글자]]"""
+    """같은 문장들을 두 DB에서 각각 한 트랜잭션으로 실행한다. 결과는 문장마다 [[글자]]. Neon에서는 오류가 없으면 커밋되므로 읽는 문장만 넣는다"""
     def local(*statements):
         with psycopg.connect(**{**admin_login(), "dbname": "svc"}) as con:
             found = [con.pgconn.exec_params(s.encode(), []) if i else con.execute("select 1").pgresult for i, s in enumerate(("", *statements))][1:]
@@ -70,7 +70,7 @@ def test_neo01_every_role_sees_the_same(both, university, user):
 def test_neo01_denied(both, role, query):
     for run in both:
         with pytest.raises(NeonError, match="^42501"):
-            run(*context(role, "1", "UNIV_ADMIN"), query)
+            run(*context(role, "1", "UNIV_ADMIN"), query, "select '거부되지 않았음'::int")      # 권한이 잘못돼 실행됐더라도 커밋되지 않게 한다
 
 
 def test_neo03_neo04(both):

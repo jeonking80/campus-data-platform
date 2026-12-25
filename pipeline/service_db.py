@@ -101,6 +101,9 @@ def neon_main(args, env, univs):
     if not env.get("NEON_DATABASE_URL"):
         print(".env에 NEON_DATABASE_URL이 없습니다. README의 '공개 데모에 올리기'를 확인하세요")
         return 2
+    if not env.get("NEON_APP_USER_PASSWORD"):
+        print(".env에 NEON_APP_USER_PASSWORD가 없습니다. python3 scripts/init_env.py를 실행하면 더해집니다")
+        return 2
     try:
         neon.prepare(neon.Neon(env["NEON_DATABASE_URL"]), env["NEON_APP_USER_PASSWORD"], univs, args.reset, args.demo)
     except (SchemaChanged, neon.UploadRefused, neon.NeonError) as e:

@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from fake_neon import serve
 from pipeline import neon as uploader
 from pipeline import service_db
-from pipeline.neon import TABLES, NeonError, UploadRefused
+from pipeline.neon import TABLES, Neon, NeonError, UploadRefused
 from pipeline.publish import DETAIL, LOCK
 from pipeline.sources import KST
 from school import DAYS, UNIVS
@@ -43,12 +43,20 @@ def empty(databases, database):
         con.execute(f"drop database if exists {database[0]} with (force)")
         con.execute(f"create database {database[0]} owner {database[0]}")
     with serve(database[1]) as server:
+        server.admin = databases[0]
         yield server
+
+
+def prepare(neon, *args, **more):
+    """Neon은 프로젝트마다 역할이 따로 있지만 시험들은 한 서버의 역할을 함께 쓴다. 역할을 함께 바꾸다 실패하지 않게 차례로 한다"""
+    with psycopg.connect(**neon.admin, autocommit=True) as con:
+        con.execute("select pg_advisory_lock(20263)")
+        uploader.prepare(neon, *args, **more)
 
 
 @pytest.fixture
 def neon(empty):
-    uploader.prepare(empty, None, ALL, demo=True)
+    prepare(empty, None, ALL, demo=True)
     return empty
 
 
@@ -177,26 +185,134 @@ def test_pub38_publishing_or_uploading_at_the_same_time(local, neon, monkeypatch
     assert same(local, neon)
 
 
+def between(monkeypatch, action):
+    """로컬을 읽은 뒤, Neon에 보내기 직전에 action을 한 번 실행한다"""
+    keep, calls = uploader._remote, []
+
+    def remote(neon, univs):
+        found = keep(neon, univs)
+        if not calls:
+            calls.append(1)
+            run, neon.run = neon.run, None
+
+            def then_run(*statements):
+                neon.run = run
+                action()
+                return run(*statements)
+            neon.run = then_run
+        return found
+    monkeypatch.setattr(uploader, "_remote", remote)
+
+
+@pytest.mark.parametrize("day", (TWO, THREE))
+def test_pub38_older_result_does_not_come_back(local, neon, monkeypatch, day):
+    """옛 결과를 읽어 둔 실행이, 새 결과를 올린 실행보다 늦게 잠금을 얻으면 올리지 않는다. 같은 기준일을 다시 게시한 것도 같다"""
+    upload(local, neon)
+
+    def newer():
+        local.save(day)
+        assert local.publish(day) == {"GAON": [], "NURI": []}
+        with serve(neon.url) as other:
+            assert upload(local, other) == {"GAON": (str(day), 1), "NURI": (str(day), 1)}
+    between(monkeypatch, newer)
+    with pytest.raises(UploadRefused, match=f"가온대학교: Neon에 더 새로운 결과가 있어 올리지 않았습니다 .{day} 기준"):
+        upload(local, neon)
+    assert same(local, neon)
+
+
+def test_pub38_same_result_twice_at_once(local, neon, monkeypatch):
+    """같은 결과를 두 곳에서 함께 올리면 둘 다 성공한다"""
+    def first():
+        with serve(neon.url) as other:
+            upload(local, other)
+    between(monkeypatch, first)
+    upload(local, neon)
+    assert same(local, neon)
+
+
+def test_pub38_emptied_meanwhile(local, neon, monkeypatch):
+    """올리는 사이에 --reset으로 비웠으면 일부만 올라가지 않는다. 다시 실행하면 된다"""
+    upload(local, neon)
+
+    def empty_it():
+        with serve(neon.url) as other:
+            other.admin = neon.admin
+            prepare(other, None, ALL, reset=True)
+    between(monkeypatch, empty_it)
+    with pytest.raises(NeonError, match="^23503"):
+        upload(local, neon)
+    assert all(look(neon.url, f"select count(*) n from svc.{t}") == [{"n": 0}] for t in TABLES)
+    upload(local, neon)
+    assert same(local, neon)
+
+
+def test_pub38_sends_only_what_is_missing(local, neon):
+    """이미 올린 연도별 건수와 격리 목록은 다시 보내지 않는다. 목록이 나중에 생긴 실행의 것은 보낸다"""
+    upload(local, neon)
+    keep, sent = neon.run, {}
+
+    def watch(*statements):
+        for s in statements:
+            if isinstance(s, tuple) and "jsonb_populate_recordset" in s[0]:
+                table = s[0].split("svc.")[1].split()[0]
+                sent[table] = sent.get(table, 0) + len(json.loads(s[1][0]))
+        return keep(*statements)
+    neon.run = watch
+    upload(local, neon)
+    assert sent == {"release": 0, "metric_value": 0, "published_university": 2, "pipeline_run": 24, "pipeline_year_count": 0, "quarantine_item": 0}
+    look(neon.url, "delete from svc.quarantine_item where run_id in (select run_id from svc.pipeline_run where source_code = 'EMPLOYMENT')")
+    look(neon.url, "update svc.pipeline_run set quarantine_listed = false where source_code = 'EMPLOYMENT'")
+    sent.clear()
+    upload(local, neon)
+    assert sent["quarantine_item"] == 4 and same(local, neon)
+
+
+@pytest.mark.parametrize("broken, message", (
+    ((200, b'{"results": [', 500), "응답을 받지 못했습니다 .IncompleteRead"), ((200, b"<html>", 6), "응답을 받지 못했습니다 .JSONDecodeError"), ((200, b"[]", 2), "응답을 받지 못했습니다"),
+    ((503, '{"msg": "잠시 뒤에"}'.encode(), 24), "^503 잠시 뒤에$"), ((502, b"<html>", 6), "^HTTP 502$"), ((502, b"<", 6), "^HTTP 502$"), ((500, b"[]", 2), "^HTTP 500$")))
+def test_pub39_strange_answers(empty, broken, message):
+    """도중에 잘린 응답, JSON이 아닌 응답, DB 앞의 서버가 거부한 응답도 이유를 알린다"""
+    empty.server.broken = broken
+    with pytest.raises(NeonError, match=message) as e:
+        empty.run("select 1")
+    assert "postgresql" not in str(e.value)
+
+
+def test_pub39_error_at_commit(neon):
+    """커밋할 때 검사하는 제약에 걸려도 이유를 알리고 되돌아간다"""
+    twice = [f"insert into svc.release (release_id, university_id, as_of_date) values ('{r}', 1, '2026-12-19')" for r in "AB"]
+    with pytest.raises(NeonError, match="^23505"):
+        neon.run(*twice)
+    assert look(neon.url, "select count(*) n from svc.release") == [{"n": 0}]
+
+
+@pytest.mark.parametrize("url", ("ep-example.aws.neon.tech/neondb", "https://ep-example.aws.neon.tech", "postgresql:///neondb"))
+def test_pub40_not_an_address(url):
+    with pytest.raises(UploadRefused, match="모양이 아닙니다") as e:
+        Neon(url)
+    assert url not in str(e.value)
+
+
 def test_pub40_refused(world, local, empty):
     """준비하지 않은 DB, 구조가 다른 DB, 다른 프로젝트의 DB, 더 나중 기준일이 있는 DB에는 올리지 않는다"""
     with pytest.raises(UploadRefused, match="먼저 python -m pipeline.service_db --neon"):
         upload(local, empty)
     look(empty.url, "create table public.orders (id int)")
     with pytest.raises(UploadRefused, match="다른 표가 있는"):
-        uploader.prepare(empty, None, ALL, reset=True)
+        prepare(empty, None, ALL, reset=True)
     look(empty.url, "drop table public.orders")
-    uploader.prepare(empty, None, ALL)
-    uploader.prepare(empty, None, ALL)                          # 여러 번 실행해도 된다
+    prepare(empty, None, ALL)
+    prepare(empty, None, ALL)                          # 여러 번 실행해도 된다
     look(empty.url, "comment on schema svc is 'old'")
     with pytest.raises(service_db.SchemaChanged):
-        uploader.prepare(empty, None, ALL)
+        prepare(empty, None, ALL)
     with pytest.raises(UploadRefused, match="구조가"):
         upload(local, empty)
-    uploader.prepare(empty, None, ALL, reset=True)
+    prepare(empty, None, ALL, reset=True)
     upload(local, empty)
     look(empty.url, "update svc.published_university set last_attempt_as_of = '2026-12-31' where university_id = 2")
     before = content(lambda q: look(empty.url, q))
-    with pytest.raises(UploadRefused, match="누리대학교: Neon에는 이미 2026-12-31까지"):
+    with pytest.raises(UploadRefused, match="누리대학교: Neon에 더 새로운 결과가 있어 올리지 않았습니다 .2026-12-31 기준"):
         upload(local, empty)
     assert content(lambda q: look(empty.url, q)) == before
 
@@ -207,7 +323,7 @@ def test_pub40_not_the_owner(databases, database, empty):
         con.execute(f"alter role {database[0]} nobypassrls")
         try:
             with pytest.raises(UploadRefused, match="소유자 역할의 주소가 아닙니다"):
-                uploader.prepare(empty, None, ALL)
+                prepare(empty, None, ALL)
         finally:
             con.execute(f"alter role {database[0]} bypassrls")
 
