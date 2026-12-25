@@ -9,6 +9,7 @@
   --alert: #fff4dc;
   --alert-line: #d69a10;
   --tag: #e8edf3;
+  --bad: #b3261e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -22,6 +23,7 @@
     --alert: #2e2614;
     --alert-line: #fbb315;
     --tag: #2b3036;
+    --bad: #ff9b91;
   }
 }
 * { box-sizing: border-box; }
@@ -49,6 +51,7 @@ main.wrap { padding-block: 32px 48px; display: grid; grid-template-columns: minm
 
 .top { background: var(--surface); border-bottom: 1px solid var(--line); }
 .top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; padding-block: 10px; }
+.top nav { display: flex; gap: 20px; }
 .top nav a { display: block; padding: 8px 0; color: var(--ink); text-decoration: none; }
 .top nav a[aria-current] { font-weight: 700; box-shadow: inset 0 -2px var(--bar); }
 .account { display: flex; align-items: center; gap: 12px; margin-left: auto; font-size: 0.875rem; color: var(--muted); }
@@ -59,10 +62,11 @@ main.wrap { padding-block: 32px 48px; display: grid; grid-template-columns: minm
 .facts dd { font-variant-numeric: tabular-nums; }
 .alert { padding: 12px 16px; background: var(--alert); border: 1px solid var(--alert-line); border-radius: 6px; }
 .empty { padding: 40px 20px; text-align: center; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.help { margin-block: 10px; font-size: 0.875rem; color: var(--muted); }
+.help { margin-block: 10px; max-width: 80ch; font-size: 0.875rem; color: var(--muted); }
 .scope { margin-left: 4px; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
 .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: 0.75rem; font-weight: 500; vertical-align: middle; background: var(--tag); border-radius: 4px; }
 .absent { color: var(--muted); }
+.bad { color: var(--bad); }
 
 .years { display: flex; flex-wrap: wrap; gap: 8px; }
 .years a { padding: 6px 16px; color: var(--ink); text-decoration: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
@@ -85,6 +89,9 @@ thead th { border-top: 0; font-size: 0.8125rem; color: var(--muted); }
 .track .line { position: absolute; top: -13px; bottom: -13px; border-left: 1px dashed var(--ink); }
 .amount { display: inline-block; width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
 .key { margin-left: 16px; padding-left: 8px; border-left: 1px dashed var(--ink); }
+
+details { margin-top: 12px; }
+summary { padding: 8px 0; cursor: pointer; color: var(--link); }
 
 .terms { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 20px; font-size: 0.875rem; }
 .terms dd { color: var(--muted); }

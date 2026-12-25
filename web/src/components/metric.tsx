@@ -20,6 +20,7 @@ type Department = { key: string; name: string }
 
 /** 학과별 비율. 막대와 값, 인원을 한 줄에 둔 표. 큰 값부터, 값이 없는 학과는 뒤에 */
 export function DepartmentRates({ code, departments, rowOf }: { code: MetricCode; departments: Department[]; rowOf: (department?: string) => Row | undefined }) {
+  if (!departments.length) return <p className="empty">데이터 없음</p>
   const whole = rowOf()
   const line = whole?.status === 'OK' ? Number(whole.value) : null
   const amount = (key: string) => (rowOf(key)?.status === 'OK' ? Number(rowOf(key)?.value) : -1)
@@ -67,6 +68,7 @@ export function DepartmentRates({ code, departments, rowOf }: { code: MetricCode
 
 /** 여러 지표를 한 표에. 줄은 학과나 연도 */
 export function MetricTable({ head, codes, lines }: { head: string; codes: MetricCode[]; lines: { key: string; name: string; note?: string | null; rowOf: (code: MetricCode) => Row | undefined }[] }) {
+  if (!lines.length) return <p className="empty">데이터 없음</p>
   return (
     <div className="scroll" tabIndex={0} role="region" aria-label={`${head}별 ${codes.map((c) => METRICS[c].name).join(', ')} 표`}>
       <table>

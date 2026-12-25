@@ -54,9 +54,9 @@ def prepare(admin, name, passwords, univs, reset=False):
 def demo_accounts(admin, name, univs):
     """체험 로그인의 계정 (web/src/lib/demo.ts). 비밀번호는 없고, 웹에서 체험 로그인을 켰을 때만 쓸 수 있다. 여러 번 실행해도 된다"""
     with psycopg.connect(**{**admin, "dbname": name}, options="-c role=migrator") as con, con.cursor() as cur:
-        cur.executemany("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", [(f"demo:{u.code}", u.id) for u in univs])
+        cur.executemany("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", [(f"demo:{u.code}", u.id) for u in univs] + [("demo:PLATFORM", None)])
         cur.executemany("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing",
-                        [(u.id, f"demo:{u.code}", role, role) for u in univs for role in DEMO_ROLES])
+                        [(u.id, f"demo:{u.code}", role, role) for u in univs for role in DEMO_ROLES] + [(None, "demo:PLATFORM", "DATA_OPERATOR", "DATA_OPERATOR")])
 
 
 def main():

@@ -34,14 +34,51 @@ def fill(gaon):
         gaon.program(p, 2024)
 
 
+def bad(count, reason, column=None, derived=False, record=None):
+    """격리한 행. 원래 값에 학번이 들어 있다"""
+    return [{"origin": "INPUT", "row_key": None, "row_no": 900 + n, "source_record_id": record and f"{record}{n}", "column_name": column, "reason_code": reason, "is_derived": derived,
+             "other_reasons": [], "raw": '{"학번": "2022010001"}'} for n in range(count)]
+
+
+# 게시한 뒤에 DB에서 바로 고치는 것. 작은 대학에서는 나오지 않는 상태를 만든다
+ADJUST = """
+    -- 겹쳐 읽은 행, 어제부터 격리 중인 행
+    update svc.pipeline_run set read_count = read_count + 7, reread_count = 7 where source_code = 'HAKSA_GRADE' and as_of_date = '2026-12-20' and university_id = 1;
+    insert into svc.quarantine_item (run_id, university_id, source_table, raw_run_id, row_no, source_record_id, column_name, reason_code)
+      select run_id, 1, 'GRADE', 'YESTERDAY', 5, '55', 'SCORE', 'RANGE_INVALID' from svc.pipeline_run where source_code = 'HAKSA_GRADE' and as_of_date = '2026-12-20' and university_id = 1;
+    -- 게시에 쓴 실행보다 나중에 실패한 실행과 중단된 실행
+    insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, started_at, ended_at, error_code)
+      values ('LATER-FAILED', 1, 'EMPLOYMENT', '2026-12-20', 'FAILED', '2026-12-21 09:00:00+09', '2026-12-21 09:21:45+09', 'SOURCE_UNAVAILABLE');
+    insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, read_count, valid_count, quarantined_count, reread_count, started_at, ended_at)
+      values ('LATER-BLOCKED', 1, 'INDUSTRY', '2026-12-20', 'BLOCKED', 1234, 1200, 34, 0, '2026-12-21 09:30:00+09', '2026-12-21 09:30:42+09');
+    insert into svc.quarantine_item (run_id, university_id, source_table, raw_run_id, row_no, reason_code, is_derived)
+      select 'LATER-BLOCKED', 1, 'INTERNSHIP', 'LATER-BLOCKED', n, 'PARENT_QUARANTINED', true from generate_series(1, 34) n;
+    -- 조사연도별 기록이 생기기 전의 실행
+    delete from svc.pipeline_year_count using svc.pipeline_run r where r.run_id = pipeline_year_count.run_id and r.as_of_date = '2026-12-19' and r.university_id = 2;
+    -- 누리대: 산식 버전 2, 전년이 비공개, 산학협력 파일 없음
+    insert into svc.metric_value (release_id, university_id, metric_code, formula_version, ref_year, department_key, department_name, segment, status, numerator, denominator, value, period_state)
+      select release_id, university_id, metric_code, 2, ref_year, department_key, department_name, segment, status, numerator, denominator, case when metric_code = 'EMP_RATE' then value - 11.1 else value end, period_state
+      from svc.metric_value join svc.published_university using (release_id, university_id) where university_id = 2;
+    insert into svc.metric_value (release_id, university_id, metric_code, formula_version, ref_year, status, period_state)
+      select release_id, 2, 'EMP_RATE', 2, 2025, 'SUPPRESSED', 'FINAL' from svc.published_university where university_id = 2;
+    update svc.release set industry_received_at = null where university_id = 2;
+"""
+
+
 def seed(admin, name, ops_login, folder):
     world = World(admin, name, ops_login, folder)
-    fill(world.schools["GAON"])
+    gaon = world.schools["GAON"]
+    fill(gaon)
+    gaon.bad = {"EMPLOYMENT": bad(3, "DUPLICATE_EXACT", record="70") + [{**r, "row_no": 950} for r in bad(1, "STUDENT_NOT_FOUND", "STUDENT_NO", record="71")],
+                "GRADE": bad(2, "RANGE_INVALID", "SCORE", record="80"), "INTERNSHIP": bad(105, "PARENT_QUARANTINED", derived=True, record="I-")}
     world.sql("update svc.published_state set min_gap = '0'")
     world.save(DAYS[0])
     world.publish(DAYS[0])
+    gaon.save(DAYS[0], "EMPLOYMENT")             # 같은 날 다시 실행
+    world.publish(DAYS[0])
     world.save(DAYS[1], NURI="LMS")
     world.publish(DAYS[1])
+    world.sql(ADJUST)
     service_db.demo_accounts(admin, name, UNIVS.values())
     world.sql("""insert into svc.university values (8, 'EMPTY', '게시 전 대학교', 'KR-11'), (9, 'FAILED', '첫 게시 실패 대학교', 'KR-11');
         insert into svc.published_university (university_id, last_attempt_as_of, last_attempt_status, last_attempt_at, last_failed_sources) values (9, '2026-12-20', 'FAILED', now(), '{HAKSA}');

@@ -1,12 +1,12 @@
-import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { Menu } from '@/components/menu'
 import { asCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
-import { ROLES } from '@/lib/db'
+import { ROLES, screens } from '@/lib/roles'
 import { logout } from '../login/actions'
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const { university, role } = await asCurrentUser(async (db, user) => ({ university: (await release(db))?.university, role: ROLES[user.role] }))
+  const { university, role } = await asCurrentUser(async (db, user) => ({ university: (await release(db))?.university, role: user.role }))
   return (
     <>
       <a className="skip" href="#content">
@@ -15,14 +15,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <header className="top">
         <div className="wrap">
           <strong className="brand">대학 성과 데이터 플랫폼</strong>
-          <nav aria-label="주 메뉴">
-            <Link href="/dashboard" aria-current="page">
-              통합 대시보드
-            </Link>
-          </nav>
+          <Menu screens={screens(role)} />
           <form className="account" action={logout}>
             <span>
-              {university} {role}
+              {university} {ROLES[role]}
             </span>
             <button className="button" type="submit">
               로그아웃

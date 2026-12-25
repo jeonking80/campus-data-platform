@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { asUser } from '@/lib/db'
 import { CLOSED } from '../playwright.config'
-import { cookie, expect, GAON, NURI, sql, test } from './help'
+import { cookie, expect, GAON, NURI, OPERATOR, sql, test } from './help'
 
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
@@ -29,14 +29,16 @@ test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({
 test('화면에 있는 체험 계정은 모두 DB에 있다', async ({ page }) => {
   await page.goto('/login')
   const count = await page.locator('.choices button').count()
-  expect(count).toBe(6)
+  expect(count).toBe(7)
   for (let i = 0; i < count; i++) {
     await page.goto('/login')
     const button = page.locator('.choices button').nth(i)
     const name = await button.getAttribute('aria-label')
     await button.click()
-    await expect(page.locator('.account')).toContainText(name ?? '')
-    await expect(page.getByRole('article', { name: '취업률', exact: true })).toContainText('%')
+    const operator = name === '플랫폼 데이터 운영자'
+    await expect(page).toHaveURL(operator ? '/operations' : '/dashboard')
+    await expect(page.locator('.account')).toContainText(operator ? '데이터 운영자' : (name ?? ''))
+    await expect(operator ? page.getByRole('region', { name: '게시 상태 표' }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(operator ? '누리대학교' : '%')
   }
 })
 
@@ -79,6 +81,9 @@ test('정하지 않은 계정, 다른 사이트에서 보낸 양식, 꺼 둔 체
   expect(await cookies(post(request, self, self, 'GAON:LEAVER'))).toBeUndefined()
   expect(await cookies(post(request, 'https://other.example', self, 'GAON:UNIV_ADMIN'))).toBeUndefined()
   expect(await cookies(post(request, off, off, 'GAON:UNIV_ADMIN'))).toBeUndefined()
+  // 끄기 전에 로그인한 체험 계정도 막는다
+  const before = await request.get(`${off}/dashboard`, { headers: { cookie: `session=${cookie(GAON).value}` }, maxRedirects: 0 })
+  expect([before.status(), before.headers().location]).toEqual([307, '/login'])
   await page.goto(`${off}/login`)
   await expect(page.locator('.alert')).toHaveText('체험 로그인이 꺼져 있습니다.')
   await expect(page.locator('.choices')).toHaveCount(0)
@@ -111,8 +116,9 @@ for (const colorScheme of ['light', 'dark'] as const)
     await page.emulateMedia({ colorScheme })
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 })
-      for (const [path, user] of [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON]] as const) {
+      for (const [path, user] of [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', { ...GAON, subject: 'CAREER_STAFF' }]] as const) {
         await as(user, path)
+        await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
         expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => [v.id, v.impact, v.nodes.map((n) => n.html)]), `${path} ${width}`).toEqual([])
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} ${width}`).toBe(width)
       }
@@ -122,16 +128,18 @@ for (const colorScheme of ['light', 'dark'] as const)
 const files = (folder: string): string[] => readdirSync(folder, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
 
 test('NEO-05 브라우저로 보내는 것에 비밀값과 서버 코드가 없다', async ({ page, as }) => {
-  const received: string[] = []
-  page.on('response', async (r) => received.push(JSON.stringify(r.headers()), await r.text().catch(() => '')))
+  const bodies: Promise<string>[] = []
+  // 끝까지 받은 응답만 모은다. 도중에 끊긴 응답의 본문은 기다려도 오지 않는다
+  page.on('requestfinished', (request) => bodies.push(request.response().then(async (r) => JSON.stringify(r?.headers()) + (await r?.text().catch(() => '')))))
   await as(GAON)
-  await page.goto('/login')
-  await page.waitForLoadState('networkidle')
+  for (const path of ['/dashboard', '/operations', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
+  const received = await Promise.all(bodies)
   const { password, username, port } = new URL(process.env.DATABASE_URL as string)
   const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'auth_lookup', 'postgresql://', `127.0.0.1:${port}`, 'demo:GAON']
   const built = files('.next/static').map((f) => readFileSync(f, 'utf8'))
   expect(built.length).toBeGreaterThan(5)
   expect(received.length).toBeGreaterThan(5)
+  expect(received.join()).toContain('격리 사유') // 화면의 내용까지 모았다
   for (const secret of secrets) expect([...built, ...received].some((text) => text.includes(secret)), secret).toBe(false)
 })
 

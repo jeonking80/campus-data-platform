@@ -1,20 +1,12 @@
 import { Pool, type PoolClient, types } from 'pg'
+import { demoEnabled, isDemo } from './demo'
 import { setting } from './env'
+import type { Role } from './roles'
 import type { Session } from './session'
 
 types.setTypeParser(types.builtins.DATE, (text) => text) // 시간대에 따라 하루가 어긋나지 않게 문자열로 둔다
 
-export const ROLES = {
-  STUDENT: '학생',
-  PROFESSOR: '교수',
-  CAREER_STAFF: '취업지원 담당자',
-  PROJECT_STAFF: '사업단 담당자',
-  UNIV_ADMIN: '대학 관리자',
-  PLATFORM_ADMIN: '플랫폼 관리자',
-  DATA_OPERATOR: '데이터 운영자',
-} as const
-
-export type User = { userId: number; role: keyof typeof ROLES }
+export type User = { userId: number; role: Role }
 
 const shared = globalThis as { pool?: Pool }
 
@@ -31,9 +23,10 @@ function pool(): Pool {
  * 로그인한 사용자의 권한으로 읽는다. 사용자 문맥은 이 함수에서만 설정한다 (데이터 설계서 10장).
  * 문맥은 트랜잭션이 끝나면 사라지므로 접속을 다시 써도 앞사람의 권한이 남지 않는다.
  * 한 화면의 조회를 모두 work 안에서 하면 도중에 게시가 바뀌어도 옛 값과 새 값이 섞이지 않는다.
- * 계정이 없거나 막혔으면 null.
+ * 계정이 없거나 막혔으면 null. 체험 로그인을 끄면 이미 로그인한 체험 계정도 막힌다.
  */
 export async function asUser<T>(session: Session, work: (db: PoolClient, user: User) => Promise<T>): Promise<T | null> {
+  if (isDemo(session) && !demoEnabled()) return null
   const db = await pool().connect()
   let broken = false
   try {

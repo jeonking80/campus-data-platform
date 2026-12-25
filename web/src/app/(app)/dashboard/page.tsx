@@ -1,10 +1,12 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
 import { DepartmentRates, MetricTable, Tile } from '@/components/metric'
 import { ReleaseStatus } from '@/components/release-status'
 import { asCurrentUser } from '@/lib/current'
 import { metrics, release } from '@/lib/dashboard'
 import { type MetricCode, PERIOD, PERIOD_HELP, show } from '@/lib/metrics'
+import { screens } from '@/lib/roles'
 
 export const metadata: Metadata = { title: '통합 대시보드' }
 
@@ -15,8 +17,8 @@ const QUALITY: MetricCode[] = ['UNREGISTERED_COUNT', 'QUARANTINED_COUNT', 'SIDO_
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ year?: string | string[] }> }) {
   const asked = Number((await searchParams).year)
-  const [status, data] = await asCurrentUser(async (db) => [await release(db), await metrics(db)] as const)
-  if (!status) return <h1>통합 대시보드</h1>
+  const [status, data, first] = await asCurrentUser(async (db, user) => [await release(db), await metrics(db), screens(user.role)[0]] as const)
+  if (!status) redirect(first?.href ?? '/login') // 대학에 속하지 않은 사용자
 
   const year = data.years.includes(asked) ? asked : data.years[0]
   return (
@@ -71,7 +73,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <MetricTable
               head="졸업연도"
               codes={QUALITY}
-              lines={data.years.map((y) => ({ key: String(y), name: `${y}년`, rowOf: (c) => data.row(c, y) }))}
+              lines={data.years.map((y) => ({ key: String(y), name: `${y}년`, note: PERIOD[data.row('UNREGISTERED_COUNT', y)?.period_state ?? 'FINAL'], rowOf: (c) => data.row(c, y) }))}
             />
             <p className="help">
               미상은 취업자로 세지 않고 분모에는 남깁니다. 이와 별도로 학적 자료의 오류로 집계에서 빠진 졸업자(졸업자 격리)는 모든 연도를 합해{' '}

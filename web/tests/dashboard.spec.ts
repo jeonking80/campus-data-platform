@@ -18,11 +18,11 @@ const QUALITY = ['UNREGISTERED_COUNT', 'QUARANTINED_COUNT', 'SIDO_UNKNOWN_COUNT'
 const NONE = '데이터 없음'
 
 /** 화면에 나와야 할 글자를 DB에서 만든다 */
-async function answers(university: number) {
+async function answers(university: number, version: number) {
   const rows = await sql(
     `with m as (select m.*, m.metric_code ~ '_RATE$' as rate, m.metric_code = 'COMPANY_COUNT' as company from svc.metric_value m join svc.published_university using (release_id)
-       where m.university_id = $1 and segment = '*' and formula_version = 1)
-     select m.metric_code || m.ref_year || m.department_key as key, m.department_key, m.department_name, m.metric_code, m.ref_year, m.value::float8,
+       where m.university_id = $1 and segment = '*' and formula_version = $2)
+     select m.metric_code || m.ref_year || m.department_key as key, m.department_key, m.department_name, m.metric_code, m.ref_year, m.period_state as state, m.value::float8,
        case m.status when 'SUPPRESSED' then '비공개' when 'NOT_COMPUTABLE' then '계산 불가' else
          case when m.rate then to_char(m.value, 'FM990.0') || '%' else to_char(m.value, 'FM999,990') || case when m.company then '개' else '명' end end end as text,
        case when m.status = 'OK' then to_char(m.numerator, 'FM999,990') else '–' end as top, case when m.status = 'OK' then to_char(m.denominator, 'FM999,990') else '–' end as bottom,
@@ -30,15 +30,15 @@ async function answers(university: number) {
            case when m.rate then to_char(abs(m.value - y.value), 'FM990.0') || '%p' else to_char(abs(m.value - y.value), 'FM999,990') || case when m.company then '개' else '명' end end end
          when y.status = 'SUPPRESSED' then '전년 비교 비공개' else '전년 비교 계산 불가' end as yoy
      from m left join m y on y.metric_code = m.metric_code and y.ref_year = m.ref_year - 1 and y.department_key = m.department_key`,
-    [university],
+    [university, version],
   )
   const found = new Map(rows.map((r) => [r.key, r]))
   return { rows, at: (code: string, year: number, department = '*') => found.get(`${code}${year}${department}`) }
 }
 
-for (const [id, name, user] of [[1, '가온대학교', GAON], [2, '누리대학교', NURI]] as const)
+for (const [id, name, user, version] of [[1, '가온대학교', GAON, 1], [2, '누리대학교', NURI, 2]] as const)
   test(`WEB-01 ${name}의 모든 연도에서 화면의 값이 서비스 DB의 값과 같다`, async ({ page, as }) => {
-    const { rows, at } = await answers(id)
+    const { rows, at } = await answers(id, version)
     // 직전에 게시한 값과 현장실습 참여 여부로 나눈 값이 섞이지 않는다
     expect((await asUser(user, metrics))?.rows.length).toBe(rows.length)
     const years = [...new Set(rows.map((r) => r.ref_year))].filter(Boolean).sort((a, b) => b - a)
@@ -46,13 +46,15 @@ for (const [id, name, user] of [[1, '가온대학교', GAON], [2, '누리대학�
     await as(user)
     await expect(page.getByRole('navigation', { name: '연도' }).getByRole('link')).toHaveText(years.map((y) => `${y}년`))
     const [release] = await sql(
-      `select to_char(as_of_date, 'YYYY-MM-DD') as day, to_char(published_at at time zone 'Asia/Seoul', 'YYYY. FMMM. FMDD.') as published from svc.release join svc.published_university using (release_id) where release.university_id = $1`,
+      `select to_char(as_of_date, 'YYYY-MM-DD') as day, to_char(published_at at time zone 'Asia/Seoul', 'YYYY. FMMM. FMDD.') as published,
+         to_char(industry_received_at at time zone 'Asia/Seoul', 'YYYY. FMMM. FMDD.') as received from svc.release join svc.published_university using (release_id) where release.university_id = $1`,
       [id],
     )
     const facts = page.locator('.facts')
     await expect(facts).toContainText(`데이터 기준일${release.day}`)
     await expect(facts).toContainText(`게시 시각${release.published}`)
-    await expect(facts).toContainText('산식 버전1')
+    await expect(facts).toContainText(id === 1 ? `산학협력 실적 파일${release.received}` : '산학협력 실적 파일받은 파일 없음')
+    await expect(facts).toContainText(`산식 버전${version}`)
 
     for (const year of years) {
       await page.goto(`/dashboard?year=${year}`)
@@ -62,17 +64,24 @@ for (const [id, name, user] of [[1, '가온대학교', GAON], [2, '누리대학�
         const lines = [title, row?.text ?? NONE, row?.yoy, row?.top !== '–' && bottom && row && `${top} ${row.top} / ${bottom} ${row.bottom}`]
         await expect(tile.locator('h3, p'), `${year} ${code}`).toHaveText(lines.filter(Boolean) as string[])
       }
+      for (const [title, code] of [['취업', 'EMP_RATE'], ['교육', 'LMS_COMPLETION_RATE'], ['산학협력', 'COMPANY_COUNT']] as const) {
+        const group = page.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^${title} ${year}`) }) })
+        const state = at(code, year)?.state
+        await expect(group.locator('.tag'), `${year} ${title}`).toHaveText(state === 'PROVISIONAL' ? ['잠정'] : state === 'IN_PROGRESS' ? ['진행 중'] : [])
+        await expect(group.locator('.help')).toHaveText(state === 'PROVISIONAL' ? [/조사기준일/] : state === 'IN_PROGRESS' ? [/학년도가 끝나지 않아/] : [])
+      }
       const [head, ...lines] = await table(page, '학과별 취업률 표')
       const whole = at('EMP_RATE', year)
-      expect(head?.[1]).toBe(whole?.value != null ? `취업률대학 전체 ${whole.text}` : '취업률')
+      if (head) expect(head[1]).toBe(whole?.value != null ? `취업률대학 전체 ${whole.text}` : '취업률')
       const want = rows.filter((r) => r.metric_code === 'EMP_RATE' && r.ref_year === year && r.department_key !== '*').sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || a.department_key.localeCompare(b.department_key))
       expect(lines).toEqual(want.map((r) => [r.department_name, r.text, r.top, r.bottom]))
+      if (!want.length) await expect(page.locator('section[aria-labelledby=by-department] .empty')).toHaveText('데이터 없음')
 
       const learners = [...new Set(rows.filter((r) => EDUCATION.includes(r.metric_code) && r.ref_year === year && r.department_key !== '*').map((r) => r.department_key))].sort()
       const names = new Map(rows.map((r) => [r.department_key, r.department_name]))
       expect((await table(page, /^학과별 교육 이수율/)).slice(1)).toEqual(learners.map((d) => [names.get(d), ...EDUCATION.map((c) => at(c, year, d)?.text ?? NONE)]))
       expect((await table(page, /^졸업연도별 취업률/)).slice(1)).toEqual(years.map((y) => [`${y}년${y === 2026 ? '잠정' : ''}`, ...EMPLOYMENT.map((c) => at(c, y)?.text ?? NONE)]))
-      expect((await table(page, /^졸업연도별 미상/)).slice(1)).toEqual(years.map((y) => [`${y}년`, ...QUALITY.map((c) => at(c, y)?.text ?? NONE)]))
+      expect((await table(page, /^졸업연도별 미상/)).slice(1)).toEqual(years.map((y) => [`${y}년${y === 2026 ? '잠정' : ''}`, ...QUALITY.map((c) => at(c, y)?.text ?? NONE)]))
       await expect(page.locator('#quality ~ .help strong')).toHaveText(at('GRAD_QUARANTINED_COUNT', 0).text)
     }
   })
@@ -93,6 +102,11 @@ test('WEB-02 0.0%, 비공개, 계산 불가, 데이터 없음을 서로 다르�
   await expect(page.getByRole('article', { name: '취업률', exact: true }).locator('p')).toHaveText('데이터 없음')
   // 네 가지의 뜻이 화면에 있다
   await expect(page.locator('.terms dt')).toHaveText(['비공개', '계산 불가', '데이터 없음', '잠정, 진행 중'])
+})
+
+test('WEB-02 지난해가 비공개이면 전년 비교도 비공개로 보여준다', async ({ page, as }) => {
+  await as(NURI)
+  await expect(page.getByRole('article', { name: '취업률', exact: true })).toContainText('전년 비교 비공개')
 })
 
 test('WEB-03 갱신에 실패하면 직전 기준일과 실패한 원천을 보여준다', async ({ page, as }) => {
