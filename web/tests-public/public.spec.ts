@@ -1,0 +1,73 @@
+import { type APIRequestContext, type Browser, expect, type Page, test } from '@playwright/test'
+import { LOCAL } from '../public.config'
+
+const PLACES = ['가온대학교', '누리대학교']
+const STAFF = ['대학 관리자', '취업지원 담당자', '사업단 담당자']
+const ACCOUNTS = [...PLACES.flatMap((p) => STAFF.map((s) => `${p} ${s}`)), '플랫폼 데이터 운영자']
+
+async function login(page: Page, name: string, base = '') {
+  await page.goto(`${base}/login`)
+  await page.getByRole('button', { name, exact: true }).click()
+  await page.waitForURL(/dashboard|operations/)
+}
+
+/** 메뉴와 고르는 칸을 따라 볼 수 있는 화면을 모두 열고, 주소마다 화면의 글자를 모은다 */
+async function read(page: Page) {
+  const seen = new Map<string, string>()
+  const next = [new URL(page.url()).pathname]
+  for (let path = next.shift(); path; path = next.shift()) {
+    if (seen.has(path)) continue
+    await page.goto(new URL(path, page.url()).href)
+    await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+    seen.set(path, await page.locator('body').innerText())
+    const links = await page.locator('a[href^="/"], a[href^="?"]').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).pathname + (a as HTMLAnchorElement).search))
+    const picks = await page.locator('select').evaluateAll((all) => all.flatMap((s) => [...(s as HTMLSelectElement).options].map((o) => `${location.pathname}?${(s as HTMLSelectElement).name}=${o.value}`)))
+    next.push(...links, ...picks)
+  }
+  return Object.fromEntries([...seen].sort())
+}
+
+for (const name of ACCOUNTS)
+  test(`공개 화면이 같은 결과를 올린 로컬 화면과 같다: ${name}`, async ({ page, browser }) => {
+    await login(page, name)
+    const shown = await read(page)
+    const local = await browser.newPage()
+    await login(local, name, LOCAL)
+    const want = await read(local)
+    expect(shown).toEqual(want)
+    const text = Object.values(shown).join()
+    expect(text).toContain('가상 데이터')
+    expect(PLACES.filter((p) => text.includes(p))).toEqual(name.startsWith('플랫폼') ? PLACES : [name.split(' ')[0]])
+    console.log(`${name}: 화면 ${Object.keys(shown).length}개`)
+  })
+
+async function session(browser: Browser, name: string): Promise<APIRequestContext> {
+  const page = await browser.newPage()
+  await login(page, name)
+  return page.context().request
+}
+
+test('NEO-02 풀러가 접속을 나눠 써도 다른 대학의 값이 보이지 않는다', async ({ browser }) => {
+  const users = await Promise.all(PLACES.map((p) => session(browser, `${p} 대학 관리자`)))
+  const pages = await Promise.all(Array.from({ length: 80 }, async (_, i) => (await users[i % 2]!.get(i % 4 < 2 ? '/dashboard' : '/operations')).text()))
+  pages.forEach((html, i) => {
+    expect(html).toContain(PLACES[i % 2])
+    expect(html).not.toContain(PLACES[1 - (i % 2)])
+  })
+})
+
+test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 않으면 볼 수 없다', async ({ page, request }) => {
+  const bodies: Promise<string>[] = []
+  page.on('requestfinished', (r) => bodies.push(r.response().then(async (a) => JSON.stringify(a?.headers()) + (await a?.text().catch(() => '')))))
+  await login(page, '가온대학교 대학 관리자')
+  await page.goto('/operations', { waitUntil: 'networkidle' })
+  const received = (await Promise.all(bodies)).join()
+  expect(received).toContain('격리 사유')
+  for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'auth_lookup']) expect(received.includes(secret), secret).toBe(false)
+  for (const path of ['/dashboard', '/operations']) {
+    const answer = await request.get(path, { maxRedirects: 0 })
+    expect([answer.status(), answer.headers().location]).toEqual([307, '/login'])
+  }
+  const [saved] = await page.context().cookies()
+  expect(saved).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax' })
+})
