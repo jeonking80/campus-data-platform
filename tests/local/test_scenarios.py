@@ -1,0 +1,237 @@
+"""기획서의 시나리오 1과 2를 처음부터 끝까지 실행한다 (S1-1 ~ S1-4, S2-1 ~ S2-3, PUB-01, PUB-03).
+실제 원천에서 수집해 Glue로 정제하고 서비스 DB에 게시한다. 접근 키와 계정도 실제로 쓰는 것이다"""
+import json
+import secrets
+import shutil
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+
+import psycopg
+import pyarrow.parquet as pq
+import pytest
+
+from campus import raw as unhidden
+from conftest import ENV, S3_PORT
+from generator import load
+from generator.__main__ import generate
+from generator.timeline import DAYS, collected_at
+from pipeline import lake, metrics, rules, service_db, settings
+from pipeline.publish import DETAIL, Publisher
+from pipeline.runner import Clock
+from pipeline.sources import KST
+from test_collect import drop_test_schemas, ops_db  # noqa: F401
+from test_days import GOOD, UNIVS, School
+from test_refine import filesystem, place  # noqa: F401
+
+pytestmark = pytest.mark.local
+THIS_YEAR = 2026
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("data")
+    generate(folder, ("CLEAN", "S1", "DAYS"))
+    return folder
+
+
+@pytest.fixture
+def service():
+    admin = settings.postgres(ENV, "SERVICE_PORT", 5434, dbname="postgres", user="postgres", password=ENV["SERVICE_ADMIN_PASSWORD"])
+    name = f"test_{secrets.token_hex(4)}"
+    service_db.prepare(admin, name, {"publisher": ENV["PUBLISHER_PASSWORD"], "app_user": ENV["APP_USER_PASSWORD"]}, settings.universities().values())
+    yield {**admin, "dbname": name}
+    with psycopg.connect(**admin, autocommit=True) as con:
+        con.execute(f"drop database {name} with (force)")
+
+
+@pytest.fixture
+def stage(data, ops_db, admin, place, filesystem, tmp_path, service):  # noqa: F811
+    s = Stage({u: School(u, data, ops_db, place, filesystem, tmp_path / u) for u in UNIVS}, service, ops_db, place)
+    yield s
+    for school in s.schools.values():
+        school.engine.close()
+
+
+class Stage:
+    """두 대학과 서비스 DB"""
+    def __init__(self, schools, service, ops, place):  # noqa: F811
+        self.schools, self.service, self.ops, self.today = schools, service, ops, DAYS[0]
+        aggregate, detail = (lake.connect(f"127.0.0.1:{S3_PORT}", ENV[f"S3_{n}_ACCESS_KEY"], ENV[f"S3_{n}_SECRET_KEY"]) for n in ("AGGREGATOR", "PUBLISHER"))
+        self.login = {**service_db.publisher(ENV), "dbname": service["dbname"]}
+        self.publisher = Publisher(self.login, ops, settings.universities().values(), aggregate, detail, f"s3://{{}}/{place}days/".format,
+                                   Clock(now=lambda: collected_at(self.today).replace(tzinfo=KST)))
+        self.sql("update svc.published_state set min_gap = '0'")         # 하루치가 60초 안에 끝난다
+
+    def each(self, work):
+        with ThreadPoolExecutor(2) as pool:
+            return dict(zip(self.schools, pool.map(work, self.schools.values())))
+
+    def publish(self, day):
+        self.today = day
+        return self.publisher.publish(day)
+
+    def sql(self, query, *params):
+        with psycopg.connect(**self.service) as con:
+            cursor = con.execute(query, params)
+            return cursor.fetchall() if cursor.description else []
+
+    def counts(self, school):
+        return {t: self.sql(f"select count(*) from svc.{t} where university_id = %s and slot = (select active_slot from svc.published_state)", school.univ.id)[0][0] for t in DETAIL}
+
+    def shown(self, school):
+        return self.sql("select as_of_date, last_attempt_status, last_failed_sources from svc.published_university join svc.release using (release_id) where release.university_id = %s", school.univ.id)[0]
+
+    def values(self, school):
+        """화면에 보이는 지표. 게시 번호는 뺀다"""
+        return self.sql("select to_jsonb(m) - 'release_id' from svc.metric_value m join svc.published_university p using (release_id) where m.university_id = %s order by 1", school.univ.id)
+
+
+def answer(school, day):
+    """생성기가 만든 정답의 유효 행 수"""
+    valid = {t: c["valid"] for t, c in school.answer["daily"][day.isoformat()].items()}
+    graduates = school.table("lake-refined", "graduate_outcome", day, "EMPLOYMENT").num_rows
+    return {"department": valid["DEPT"], **dict.fromkeys(("student", "student_scope", "student_pii"), valid["STUDENT"]), "professor": valid["PROFESSOR"],
+            "advisor_assignment": valid["ADVISOR"], "grade_record": valid["GRADE"], "grade_score": valid["GRADE"], "lms_enrollment": valid["LMS_ENROLLMENT"],
+            "employment": graduates, "company": valid["COMPANY"], "internship": valid["INTERNSHIP"], "program_participation": valid["PROGRAM_PARTICIPATION"]}
+
+
+# ── 시나리오 1. 오류가 섞여도 취업률은 정확하다 ──────────────────────
+
+def deliver(school, name, day):
+    """원천을 이 세트로 바꾼다. 취업 파일의 안내 파일에는 보내는 날의 기준일을 적는다"""
+    school.today, code = day, school.univ.code
+    load.load(school.data.parent / name, code, ENV, inbox=school.inbox, name=school.name)
+    shutil.copytree(school.inbox / school.name, school.inbox / code, dirs_exist_ok=True)
+    manifest = school.inbox / code / "employment" / "manifest.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text(encoding="utf-8")), "as_of": day.isoformat()}), encoding="utf-8")
+
+
+def employment(school, day):
+    """올해 조사연도의 (입력, 적재, {격리 사유: 행 수})"""
+    # 재처리한 실행은 처음 수집한 원본을 쓴다
+    run = school.ops.last(school.univ.id, "EMPLOYMENT", day)
+    folder = rules.folder("EMPLOYMENT", school.univ.code, {"as_of": day.isoformat(), "run_id": run["raw_run_id"] or run["run_id"]})
+    raw = pq.read_table(f"lake-raw/{school.prefix}{folder}/EMPLOYMENT.parquet", filesystem=school.fs).to_pylist()
+    bad = [r for r in school.table("lake-quarantine", "EMPLOYMENT/EMPLOYMENT", day, "EMPLOYMENT").to_pylist() if json.loads(r["raw"])["survey_year"] == str(THIS_YEAR)]
+    good = school.table("lake-refined", "employment", day, "EMPLOYMENT").to_pylist()
+    return sum(r["survey_year"] == str(THIS_YEAR) for r in raw), sum(r["survey_year"] == THIS_YEAR for r in good), Counter(r["reason_code"] for r in bad)
+
+
+def before_hiding(school, day):
+    """숨기기 전의 모든 지표"""
+    runs = {s: {"as_of": day.isoformat(), "run_id": r} for s, r in school.runs(day).items()}
+    metrics.load(school.con, f"s3://lake-refined/{school.prefix}", school.univ.code, runs)
+    return sorted(map(repr, unhidden(school.con, school.univ.code, day, school.ops.get(runs["HAKSA"]["run_id"])["graduate_quarantined"])))
+
+
+def test_scenario_1(stage):
+    """어제는 오류가 없었고, 오늘 취업 파일에 중복 3건과 없는 학번 2건이 섞여 들어온다"""
+    yesterday, today = DAYS[-2:]
+    stage.each(lambda s: deliver(s, "CLEAN", yesterday))
+    assert stage.each(lambda s: s.runner.run_day(yesterday)) == {u: GOOD for u in UNIVS} and stage.publish(yesterday) == {u: [] for u in UNIVS}
+    clean = stage.each(lambda s: (stage.counts(s), stage.values(s), before_hiding(s, yesterday)))
+    assert {u: employment(s, yesterday) for u, s in stage.schools.items()} == {"GAON": (720, 720, {}), "NURI": (480, 480, {})}
+
+    stage.each(lambda s: deliver(s, "S1", today))
+    assert stage.each(lambda s: s.runner.run_day(today)) == {u: GOOD for u in UNIVS} and stage.publish(today) == {u: [] for u in UNIVS}
+    # S1-1, S1-2: 입력 1,205 = 적재 1,200 + 격리 5
+    want = {"GAON": (723, 720, {"DUPLICATE_EXACT": 2, "STUDENT_NOT_FOUND": 1}), "NURI": (482, 480, {"DUPLICATE_EXACT": 1, "STUDENT_NOT_FOUND": 1})}
+    assert {u: employment(s, today) for u, s in stage.schools.items()} == want
+    runs = stage.sql("select university_id, read_count, valid_count, quarantined_count, status from svc.pipeline_run where source_code = 'EMPLOYMENT' and as_of_date = %s order by 1", today)
+    assert runs == [(1, 2163, 2160, 3, "ACCEPTED"), (2, 1442, 1440, 2, "ACCEPTED")]          # 이전 조사연도를 더한 건수
+    reasons = "select university_id, reason_code, count(*) from svc.quarantine_item join svc.pipeline_run using (run_id, university_id) where as_of_date = %s group by 1, 2 order by 1, 2"
+    assert stage.sql(reasons, today) == [(1, "DUPLICATE_EXACT", 2), (1, "STUDENT_NOT_FOUND", 1), (2, "DUPLICATE_EXACT", 1), (2, "STUDENT_NOT_FOUND", 1)]
+    # S1-3: 화면의 지표와 숨기기 전의 지표가 모두 어제와 같다
+    assert stage.each(lambda s: (stage.counts(s), stage.values(s), before_hiding(s, today))) == clean
+    assert all(stage.shown(s) == (today, "SUCCEEDED", []) and len(stage.values(s)) > 100 for s in stage.schools.values())
+
+    # S1-4: 원천을 읽지 않고 저장된 원본으로 한 번 더
+    before = stage.each(lambda s: (s.runs(today), s.hashes(today)))
+    shown = stage.sql("select release_id from svc.published_university order by 1")
+    assert stage.each(lambda s: s.runner.reprocess(today)) == {u: {today: GOOD} for u in UNIVS} and stage.publish(today) == {u: [] for u in UNIVS}
+    after = stage.each(lambda s: (s.runs(today), s.hashes(today)))
+    assert all(after[u][1] == before[u][1] and not set(after[u][0].values()) & set(before[u][0].values()) for u in UNIVS)
+    assert {u: employment(s, today) for u, s in stage.schools.items()} == want
+    assert stage.each(lambda s: (stage.counts(s), stage.values(s), before_hiding(s, today))) == clean
+    assert not set(shown) & set(stage.sql("select release_id from svc.published_university"))
+
+
+# ── 시나리오 2. 수집이 실패하면 실패했다고 보인다 ──────────────────────
+
+@contextmanager
+def lms_stopped(school):
+    """이 대학의 LMS만 접속할 수 없게 한다. 두 대학의 LMS가 로컬에서는 한 DB에 있어 계정의 로그인을 막는다"""
+    account = load.reader(school.name).lower()
+    with load.lms_admin(ENV) as con:
+        con.execute(f"alter role {account} nologin")
+    try:
+        yield
+    finally:
+        with load.lms_admin(ENV) as con:
+            con.execute(f"alter role {account} login")
+
+
+def test_scenario_2(stage):
+    first, yesterday, today = DAYS[:3]          # 마지막 날에 학생, 성적, 취업이 모두 늘어난다
+    gaon, nuri = stage.schools.values()
+    stage.each(School.start)
+    assert stage.each(lambda s: s.runner.run_day(first)) == {u: GOOD for u in UNIVS}         # 처리만 하고 게시하지 않는다
+    stage.each(lambda s: s.go_on(first, yesterday))
+    assert stage.each(lambda s: s.runner.run_day(yesterday)) == {u: GOOD for u in UNIVS} and stage.publish(yesterday) == {u: [] for u in UNIVS}
+    for s in stage.schools.values():            # PUB-01
+        assert stage.counts(s) == answer(s, yesterday) and stage.shown(s) == (yesterday, "SUCCEEDED", []) and len(stage.values(s)) > 100
+    # 격리 목록의 건수가 검증 결과와 같다
+    runs = {r for s in stage.schools.values() for r in s.runs(yesterday).values()}
+    quarantined = sum(c["quarantined"] for r in runs for c in stage.ops.counts(r).values())
+    assert stage.sql("select count(*) from svc.quarantine_item") == [(quarantined,)] and quarantined > 0
+    # 화면이 쓰는 계정으로도 읽힌다
+    with psycopg.connect(**{**stage.login, "user": "app_user", "password": ENV["APP_USER_PASSWORD"]}) as con:
+        con.execute("select set_config('app.university_id', '1', true), set_config('app.role', 'CAREER_STAFF', true)")
+        assert con.execute("select count(*) from svc.employment").fetchone()[0] == answer(gaon, yesterday)["employment"]
+
+    # S2-1, S2-2, PUB-03: 누리대의 LMS만 멈춘 채 실행한다
+    before = stage.counts(nuri), stage.values(nuri)
+    stage.each(lambda s: s.go_on(yesterday, today))
+    waited = []
+    nuri.runner.clock.sleep = waited.append
+    with lms_stopped(nuri):
+        results = stage.each(lambda s: s.runner.run_day(today))
+    assert results == {"GAON": GOOD, "NURI": {**GOOD, "LMS": "FAILED", "LMS_ENROLL": "NOT_STARTED"}} and len(waited) == 3
+    assert stage.publish(today) == {"GAON": [], "NURI": ["LMS"]}
+    assert stage.counts(gaon) == answer(gaon, today) != answer(gaon, yesterday) and stage.shown(gaon) == (today, "SUCCEEDED", [])
+    assert (stage.counts(nuri), stage.values(nuri)) == before and stage.shown(nuri) == (yesterday, "FAILED", ["LMS"])
+
+    # S2-3: LMS를 복구하고 누리대의 오늘만 다시 실행한다. 이미 승인된 원천은 다시 읽지 않는다
+    kept = stage.counts(gaon), stage.values(gaon), gaon.runs(today)
+    others = {s: stage.ops.last(nuri.univ.id, s, today) for s in GOOD if s != "LMS_ENROLL"}         # LMS_ENROLL은 시작한 적이 없다
+    assert nuri.runner.run_day(today) == GOOD and stage.publish(today) == {u: [] for u in UNIVS}
+    assert {s for s, r in nuri.runs(today).items() if s not in others or r != others[s]["run_id"]} == {"LMS", "LMS_ENROLL"}
+    assert stage.counts(nuri) == answer(nuri, today) != before[0] and stage.values(nuri) != before[1] and stage.shown(nuri) == (today, "SUCCEEDED", [])
+    assert (stage.counts(gaon), stage.values(gaon), gaon.runs(today)) == kept and stage.shown(gaon) == (today, "SUCCEEDED", [])
+    size(stage)
+
+
+def size(stage):
+    """게시한 데이터의 크기. 두 슬롯이 모두 찬 채로 90일치 지표와 실행 이력까지 있을 때 200MB를 넘지 않는다"""
+    assert stage.sql("select count(distinct slot) from svc.student") == [(2,)]
+    slots = stage.sql("""select right(c.relname, 1), sum(pg_total_relation_size(c.oid))::bigint from pg_class c
+                         where c.relnamespace = 'svc'::regnamespace and c.relispartition and c.relkind = 'r' group by 1 order by 1""")
+    # 90일치와, 그보다 앞선 3년의 달마다 하나를 더한다
+    stage.sql("""create table past as select n, r.release_id as old, 'past-'||n||'-'||r.release_id as new, r.university_id,
+                   (r.as_of_date - 7 - case when n <= 90 then n else 90 + (n - 90) * 31 end)::date as as_of
+                 from generate_series(1, 126) n, svc.release r join svc.published_university p using (release_id)""")
+    stage.sql("insert into svc.release (release_id, university_id, as_of_date, run_ids, industry_received_at) select new, r.university_id, as_of, run_ids, industry_received_at from past join svc.release r on r.release_id = old")
+    columns = ", ".join(c for (c,) in stage.sql("select column_name from information_schema.columns where table_schema = 'svc' and table_name = 'metric_value' and column_name <> 'release_id' and is_generated = 'NEVER'"))
+    stage.sql(f"insert into svc.metric_value (release_id, {columns}) select new, {columns.replace('university_id', 'm.university_id')} from past join svc.metric_value m on m.release_id = old")
+    stage.sql("""insert into svc.pipeline_run select n||'-'||run_id, p.university_id, source_code, as_of, status, read_count, valid_count, quarantined_count, reread_count, started_at, ended_at, error_code
+                 from past join svc.published_university p using (university_id) join svc.pipeline_run r on r.university_id = past.university_id and r.as_of_date = p.last_attempt_as_of where n <= 90""")
+    stage.sql("""insert into svc.quarantine_item select n||'-'||run_id, q.university_id, source_table, raw_run_id, row_no, source_record_id, column_name, reason_code, is_derived
+                 from past join svc.published_university p using (university_id) join svc.pipeline_run r on r.university_id = past.university_id and r.as_of_date = p.last_attempt_as_of
+                 join svc.quarantine_item q using (run_id) where n <= 90""")
+    stage.sql("drop table past")
+    tables = stage.sql("""select relname, pg_total_relation_size(oid) from pg_class where relnamespace = 'svc'::regnamespace and relname in ('release', 'metric_value', 'pipeline_run', 'quarantine_item') order by 1""")
+    rows = [(t, stage.sql(f"select count(*) from svc.{t}")[0][0]) for t, _ in tables]
+    (total,), = stage.sql("select pg_database_size(current_database())")
+    print("\n크기(MB):", {k: round(v / 2**20, 1) for k, v in slots + tables}, "전체", round(total / 2**20, 1), "행 수:", dict(rows), "상세:", stage.counts(stage.schools["GAON"]), stage.counts(stage.schools["NURI"]))
+    assert total < 200 * 2**20
