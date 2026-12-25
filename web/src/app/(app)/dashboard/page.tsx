@@ -6,7 +6,7 @@ import { ReleaseStatus } from '@/components/release-status'
 import { asCurrentUser } from '@/lib/current'
 import { metrics, release } from '@/lib/dashboard'
 import { type MetricCode, PERIOD, PERIOD_HELP, show } from '@/lib/metrics'
-import { screens } from '@/lib/roles'
+import { DASHBOARD, screens } from '@/lib/roles'
 
 export const metadata: Metadata = { title: '통합 대시보드' }
 
@@ -18,7 +18,11 @@ const QUALITY: MetricCode[] = ['UNREGISTERED_COUNT', 'QUARANTINED_COUNT', 'SIDO_
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ year?: string | string[] }> }) {
   const asked = Number((await searchParams).year)
   const [status, data, first] = await asCurrentUser(async (db, user) => [await release(db), await metrics(db), screens(user.role)[0]] as const)
-  if (!status) redirect(first?.href ?? '/login') // 대학에 속하지 않은 사용자
+  if (!status) {
+    // 대학에 속하지 않은 사용자
+    if (first && first !== DASHBOARD) redirect(first.href)
+    return <p className="empty">볼 수 있는 화면이 없습니다.</p>
+  }
 
   const year = data.years.includes(asked) ? asked : data.years[0]
   return (

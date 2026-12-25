@@ -111,19 +111,19 @@ test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다
   expect(await asUser({ issuer: 'demo:GAON', subject: 'NOBODY' }, async () => 1)).toBeNull()
 })
 
-for (const colorScheme of ['light', 'dark'] as const)
-  test(`WEB-06 WEB-07 접근성 오류가 없고 휴대전화 너비에서 넘치지 않는다 (${colorScheme})`, async ({ page, as }) => {
-    await page.emulateMedia({ colorScheme })
-    for (const width of [390, 1280]) {
-      await page.setViewportSize({ width, height: 844 })
-      for (const [path, user] of [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', { ...GAON, subject: 'CAREER_STAFF' }]] as const) {
+const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', { ...GAON, subject: 'CAREER_STAFF' }]] as const
+for (const [path, user] of PAGES)
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`WEB-06 WEB-07 접근성 오류가 없고 휴대전화 너비에서 넘치지 않는다: ${path} ${user.issuer} ${user.subject} ${colorScheme}`, async ({ page, as }) => {
+      await page.emulateMedia({ colorScheme })
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 844 })
         await as(user, path)
         await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
-        expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => [v.id, v.impact, v.nodes.map((n) => n.html)]), `${path} ${width}`).toEqual([])
-        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} ${width}`).toBe(width)
+        expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => [v.id, v.impact, v.nodes.map((n) => n.html)]), `${width}`).toEqual([])
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBe(width)
       }
-    }
-  })
+    })
 
 const files = (folder: string): string[] => readdirSync(folder, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
 

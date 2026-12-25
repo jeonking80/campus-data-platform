@@ -94,24 +94,21 @@ export async function days(db: PoolClient): Promise<string[]> {
   return rows.map((r) => r.day)
 }
 
-// 격리 목록은 게시할 때 원천마다 마지막으로 검증한 실행과 게시에 쓴 실행의 것만 올라온다
-const LISTED = `
+const RUNS = `
   with run as (
     select r.*, u.name as university,
       r.run_id = any (l.run_ids) as published,
-      row_number() over (partition by r.university_id, r.source_code order by r.started_at desc, r.run_id desc) = 1 as latest,
-      r.read_count is not null and (r.run_id = any (l.run_ids)
-        or row_number() over (partition by r.university_id, r.source_code, r.read_count is null order by r.started_at desc, r.run_id desc) = 1) as listed
+      row_number() over (partition by r.university_id, r.source_code order by r.started_at desc, r.run_id desc) = 1 as latest
     from svc.pipeline_run r join svc.university u using (university_id)
       left join svc.published_university p using (university_id) left join svc.release l on l.release_id = p.release_id
     where r.as_of_date = $1)`
 
 export async function runs(db: PoolClient, day: string): Promise<Run[]> {
   const { rows } = await db.query(
-    `${LISTED}
+    `${RUNS}
      select run_id, university, source_code, status, read_count, valid_count, quarantined_count, reread_count, started_at, error_code, coalesce(published, false) as published, latest,
        extract(epoch from ended_at - started_at)::float8 as seconds,
-       case when listed then (select count(*)::int from svc.quarantine_item q where q.run_id = run.run_id) - quarantined_count end as carried
+       case when quarantine_listed then (select count(*)::int from svc.quarantine_item q where q.run_id = run.run_id) - quarantined_count end as carried
      from run order by university_id, array_position(array['HAKSA','HAKSA_GRADE','LMS','LMS_ENROLL','EMPLOYMENT','INDUSTRY'], source_code), started_at desc, run_id desc`,
     [day],
   )
@@ -128,7 +125,7 @@ export async function yearCounts(db: PoolClient, day: string): Promise<YearCount
 }
 
 // 원천마다 그날 마지막으로 검증한 실행의 격리 목록
-const QUARANTINE = `${LISTED}, checked as (select distinct on (university_id, source_code) * from run where read_count is not null order by university_id, source_code, started_at desc, run_id desc)`
+const QUARANTINE = `${RUNS}, checked as (select distinct on (university_id, source_code) * from run where read_count is not null order by university_id, source_code, started_at desc, run_id desc)`
 
 export async function reasons(db: PoolClient, day: string): Promise<Reason[]> {
   const { rows } = await db.query(
@@ -144,7 +141,7 @@ export async function items(db: PoolClient, day: string): Promise<Item[]> {
   const { rows } = await db.query(
     `${QUARANTINE}
      select university, source_table, column_name, reason_code, is_derived, raw_run_id, row_no, source_record_id
-     from svc.quarantine_item join checked using (run_id) order by checked.university_id, is_derived, source_table, raw_run_id, row_no limit $2`,
+     from svc.quarantine_item join checked using (run_id) order by is_derived, checked.university_id, source_table, raw_run_id, row_no limit $2`,
     [day, ITEMS],
   )
   return rows

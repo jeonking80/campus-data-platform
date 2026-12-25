@@ -194,9 +194,9 @@ def test_scenario_2(stage):
     assert stage.each(lambda s: s.runner.run_day(yesterday)) == {u: GOOD for u in UNIVS} and stage.publish(yesterday) == {u: [] for u in UNIVS}
     for s in stage.schools.values():            # PUB-01
         assert stage.counts(s) == answer(s, yesterday) and stage.shown(s) == (yesterday, "SUCCEEDED", []) and len(stage.values(s)) > 100
-    # 격리 목록의 행 수가 격리 영역과 같다
-    quarantined = sum(s.table("lake-quarantine", f"{source}/{t}", yesterday, source).num_rows for s in stage.schools.values() for source, tables in rules.ORDER.items() for t in tables)
-    assert stage.sql("select count(*) from svc.quarantine_item") == [(quarantined,)] and quarantined > 0
+    # PUB-36: 게시하지 않고 지나간 첫날까지 격리 목록의 행 수가 격리 영역과 같다
+    quarantined = [(day, sum(s.table("lake-quarantine", f"{source}/{t}", day, source).num_rows for s in stage.schools.values() for source, tables in rules.ORDER.items() for t in tables)) for day in (first, yesterday)]
+    assert stage.sql("select as_of_date, count(*) from svc.quarantine_item join svc.pipeline_run using (run_id, university_id) group by 1 order by 1") == quarantined and all(n for _, n in quarantined)
     # 화면이 쓰는 계정으로도 읽힌다
     assert stage.app(gaon, "CAREER_STAFF", "select count(*) from svc.employment") == [(answer(gaon, yesterday)["employment"],)]
 

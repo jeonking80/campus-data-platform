@@ -19,7 +19,7 @@ async function expected(university: number, day: string) {
 for (const [user, universities] of [[OPERATOR, [1, 2]], [GAON, [1]], [NURI, [2]]] as const)
   test(`WEB-04 ${user.issuer}: 실행마다 건수가 서비스 DB와 같고 입력 = 적재 + 격리 + 다시 읽은 중복`, async ({ page, as }) => {
     await as(user)
-    for (const day of ['2026-12-20', '2026-12-19']) {
+    for (const day of ['2026-12-20', '2026-12-19', '2026-12-18']) {
       await page.goto(`/operations?day=${day}`)
       await expect(page.getByRole('region', { name: /원천별 실행 표$/ })).toHaveCount(universities.length)
       for (const id of universities) {
@@ -45,10 +45,11 @@ for (const [user, universities] of [[OPERATOR, [1, 2]], [GAON, [1]], [NURI, [2]]
           else {
             expect(count(read)).toBe(count(valid) + count(quarantined) + count(reread))
             expect(balance).toBe('맞음')
-            // 마지막으로 검증한 실행과 게시에 쓴 실행만 격리 목록이 있다
-            const checked = [...runs.values()].filter((o) => o.source_code === r.source_code && o.read_count !== null)
-            if (r.published || checked.every((o) => o.started_at <= r.started_at && (o.started_at < r.started_at || o.run_id <= r.run_id))) expect(count(carried)).toBe(r.listed - r.quarantined_count)
+            // 격리 목록을 올린 실행만 셈할 수 있다. 원천마다 마지막으로 검증한 실행은 모두 올라와 있다
+            if (r.quarantine_listed) expect(count(carried)).toBe(r.listed - r.quarantined_count)
             else expect(carried).toBe('–')
+            const [last] = [...runs.values()].filter((o) => o.source_code === r.source_code && o.read_count !== null).sort((a, b) => b.started_at - a.started_at)
+            if (last === r && !(id === 2 && day === '2026-12-18' && r.source_code === 'HAKSA_GRADE')) expect(count(carried)).toBeGreaterThanOrEqual(0)
           }
         }
       }
@@ -108,6 +109,33 @@ test('격리 사유의 합이 실행의 격리 건수와 같고, 원래 값은 �
   expect(await page.content()).not.toContain('2022010001')
 })
 
+test('게시하지 않고 지나간 날과 게시한 뒤 다시 처리한 날도 격리 목록이 있다', async ({ page, as }) => {
+  for (const day of ['2026-12-19', '2026-12-18']) {
+    await as(GAON, `/operations?day=${day}`)
+    const runs = (await table(page, '가온대학교 원천별 실행 표')).slice(1).map((r) => [r[0]!.replace('게시에 사용', ''), r[4], r[7]])
+    expect(runs).toEqual([['학사', '0', '0'], ['성적', '2', '0'], ['LMS', '0', '0'], ['LMS 이수·비교과', '0', '0'], ['취업 등록', '4', '0'], ['산학협력 실적', '105', '0']])
+    expect((await table(page, '격리 사유 표')).slice(1).map((r) => r.at(-1))).toEqual(['3', '2', '1', '105'])
+    await expect(page.locator('.empty')).toHaveCount(0)
+  }
+})
+
+test('격리 목록이 없으면 격리된 행이 없다고 하지 않고 원천을 알린다', async ({ page, as }) => {
+  await as(NURI, '/operations?day=2026-12-18')
+  await expect(page.locator('.empty')).toHaveText('격리 목록을 아직 올리지 못한 원천이 있습니다: 누리대학교 성적')
+  await as(OPERATOR, '/operations?day=2026-12-18')
+  await expect(page.locator('.empty')).toHaveText('격리 목록을 아직 올리지 못한 원천이 있습니다: 누리대학교 성적')
+  await expect(page.getByRole('region', { name: '격리 사유 표' })).toBeVisible()
+})
+
+test('모든 대학의 원인을 먼저 보여주고, 행이 적으면 전체 수만 적는다', async ({ page, as }) => {
+  await as(OPERATOR, '/operations?day=2026-12-19')
+  const items = (await table(page, '격리한 행 표')).slice(1)
+  expect(items).toHaveLength(100)
+  expect(items.filter((r) => r[0] === '누리대학교')).toHaveLength(2)
+  await as(NURI, '/operations?day=2026-12-19')
+  await expect(page.locator('details').last()).toContainText('전체 2행입니다.')
+})
+
 test('게시 상태에 대학마다 보이는 기준일과 실패한 원천이 있다', async ({ page, as }) => {
   await as(OPERATOR, '/operations')
   const rows = (await table(page, '게시 상태 표')).slice(1).map(([name, day, , attempt, result]) => [name, day, attempt, result])
@@ -133,6 +161,11 @@ test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학
     await expect(page.locator('.empty')).toHaveText('이 화면은 대학 관리자와 데이터 운영자만 볼 수 있습니다.')
     await expect(page.locator('table')).toHaveCount(0)
     await expect(menu).toHaveText(['통합 대시보드'])
+  }
+  for (const path of ['/dashboard', '/operations']) {
+    await as({ issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }, path) // 대학이 없고 볼 화면도 아직 없다
+    await expect(page.locator('.empty')).toContainText('볼 수 있')
+    await expect(menu).toHaveCount(0)
   }
   await as({ issuer: 'demo:EMPTY', subject: 'UNIV_ADMIN' }, '/operations')
   await expect(page.locator('.empty')).toContainText('실행 이력이 없습니다')

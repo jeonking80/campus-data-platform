@@ -6,6 +6,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+import duckdb
 import psycopg
 from psycopg.rows import dict_row
 
@@ -44,7 +45,7 @@ DETAIL = {
                                                           from program_participation a join program p on p.program_id = a.program_id"""),
 }
 REFINED = {**{rule.table: SOURCE_OF[name] for name, rule in RULES.items()}, "graduate_outcome": "EMPLOYMENT"}
-HISTORY = ("run_id", "university_id", "source_code", "as_of_date", "status", "read_count", "valid_count", "quarantined_count", "reread_count", "started_at", "ended_at", "error_code")
+HISTORY = ("run_id", "university_id", "source_code", "as_of_date", "status", "read_count", "valid_count", "quarantined_count", "reread_count", "started_at", "ended_at", "error_code", "quarantine_listed")
 YEARS = ("run_id", "university_id", "survey_year", "read_count", "valid_count", "quarantined_count", "reread_count")
 QUARANTINE = ("run_id", "university_id", "source_table", "raw_run_id", "row_no", "source_record_id", "column_name", "reason_code", "is_derived")
 
@@ -66,6 +67,7 @@ class Plan:
     history: list               # 최근의 실행 기록
     metrics: list = field(default_factory=list)
     quarantine: list = field(default_factory=list)
+    listed: set = field(default_factory=set)    # 이번에 격리 목록을 올릴 실행
 
     def fail(self, e):
         log.error("게시 실패 %s: %s", self.univ.code, e if isinstance(e, Mismatch) else describe(e))       # 다른 예외의 문구에는 원래 값이 있을 수 있다
@@ -116,7 +118,7 @@ class Publisher:
         with psycopg.connect(**self.login, autocommit=True, row_factory=dict_row) as con:
             self.lock(con)
             self.check_order(con, day)
-            plans = [self.plan(univ, day) for univ in self.univs]
+            plans = [self.plan(univ, day, self.listed(con, univ)) for univ in self.univs]
             target = None
             if any(not p.failed for p in plans):
                 target = self.reset(con)
@@ -142,14 +144,18 @@ class Publisher:
             if last and last["last_attempt_as_of"] > day:
                 raise PublishRefused(f"이미 {last['last_attempt_as_of']}까지 게시해 {day}로 되돌릴 수 없습니다")
 
-    def plan(self, univ, day):
+    def listed(self, con, univ):
+        with self.context(con, univ):
+            return {r["run_id"] for r in con.execute("select run_id from svc.pipeline_run where quarantine_listed")}
+
+    def plan(self, univ, day, listed):
         """게시할 실행을 정하고 지표를 계산한다. 실행마다 폴더가 달라 정한 뒤에는 수집이 다시 시작돼도 결과가 바뀌지 않는다"""
         with self.ops.university(univ.id, alone=True) as held:
             if not held:
                 raise PublishRefused(f"{univ.name}의 수집이나 재처리가 실행 중입니다. 끝난 뒤 다시 실행하세요")
             plan = Plan(univ, *choose(self.ops, univ.id, day), self.ops.history(univ.id, day - KEEP, day))
         try:
-            plan.quarantine = self.quarantine(plan, day)
+            self.quarantine(plan, day, listed)
             if not plan.failed:
                 metrics.load(self.aggregate, self.lake("lake-refined"), univ.code, plan.runs)
                 plan.metrics = metrics.public(self.aggregate, univ.code, day, plan.runs["HAKSA"]["graduate_quarantined"])
@@ -157,16 +163,28 @@ class Publisher:
             plan.fail(e)
         return plan
 
-    def quarantine(self, plan, day):
-        """그날 원천마다 마지막으로 검증한 실행과 게시할 실행의 격리 목록. 원래 값(raw)은 읽지 않는다"""
-        checked, used = {r["source"]: r["run_id"] for r in plan.history if r["as_of"] == day and r["read_count"] is not None}, {r["run_id"] for r in plan.runs.values()}
+    def quarantine(self, plan, day, listed):
+        """기준일과 원천마다 마지막으로 검증한 실행과 게시할 실행의 격리 목록. 이미 올린 것(listed)은 뺀다. 원래 값(raw)은 읽지 않는다"""
+        checked, used = {(r["as_of"], r["source"]): r["run_id"] for r in plan.history if r["read_count"] is not None}, {r["run_id"] for r in plan.runs.values()}
+        for run in (r for r in plan.history if r["run_id"] in (used | set(checked.values())) - listed):
+            try:
+                rows = self.quarantined(plan, run)
+            except duckdb.Error as e:
+                if run["as_of"] == day or run["run_id"] in used:
+                    raise
+                # 지난 기준일의 목록 때문에 새 게시를 막지 않는다. 다음에 게시할 때 다시 읽는다
+                log.warning("%s %s %s의 격리 목록을 읽지 못했습니다: %s", plan.univ.code, run["as_of"], run["source"], describe(e))
+                continue
+            plan.quarantine += rows
+            plan.listed.add(run["run_id"])
+
+    def quarantined(self, plan, run):
         rows = []
-        for run in (r for r in plan.history if r["run_id"] in used | set(checked.values())):
-            for table in ORDER[run["source"]]:
-                path = f"{self.lake('lake-quarantine')}{folder(run['source'] + '/' + table, plan.univ.code, run)}/*.parquet"
-                found = self.detail.execute("""select run_id, row_no, source_record_id, column_name, reason_code, is_derived
-                                               from read_parquet($1, hive_partitioning = false)""", [path]).fetchall()
-                rows += [(run["run_id"], plan.univ.id, table, *r) for r in found]
+        for table in ORDER[run["source"]]:
+            path = f"{self.lake('lake-quarantine')}{folder(run['source'] + '/' + table, plan.univ.code, run)}/*.parquet"
+            found = self.detail.execute("""select run_id, row_no, source_record_id, column_name, reason_code, is_derived
+                                           from read_parquet($1, hive_partitioning = false)""", [path]).fetchall()
+            rows += [(run["run_id"], plan.univ.id, table, *r) for r in found]
         return rows
 
     # ── 비활성 슬롯에 넣기 ─────────────────────────────────────
@@ -294,9 +312,9 @@ class Publisher:
 
     def save_history(self, con, plan, day):
         rows = [(r["run_id"], plan.univ.id, r["source"], r["as_of"], r["status"], r["read_count"], r["loaded_count"], r["quarantined_count"], r["reread_count"],
-                 r["started_at"], r["finished_at"], r["failure"]) for r in plan.history]
-        # 중단된 실행은 나중에 승인될 수 있다
-        _insert(con, "pipeline_run", HISTORY, rows, "on conflict (run_id) do update set status = excluded.status")
+                 r["started_at"], r["finished_at"], r["failure"], r["run_id"] in plan.listed) for r in plan.history]
+        # 중단된 실행은 나중에 승인될 수 있다. 격리 목록은 나중에 올릴 수 있다
+        _insert(con, "pipeline_run", HISTORY, rows, "on conflict (run_id) do update set status = excluded.status, quarantine_listed = pipeline_run.quarantine_listed or excluded.quarantine_listed")
         years = [(r["run_id"], plan.univ.id, y["survey_year"], y["read"], y["loaded"], y["cause"] + y["derived"], y["reread"]) for r in plan.history for y in r["years"]]
         _insert(con, "pipeline_year_count", YEARS, years, "on conflict do nothing")
         _insert(con, "quarantine_item", QUARANTINE, plan.quarantine, "on conflict do nothing")

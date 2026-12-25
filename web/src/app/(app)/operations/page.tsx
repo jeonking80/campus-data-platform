@@ -42,6 +42,10 @@ export default async function Operations({ searchParams }: { searchParams: Promi
     return { university, own: found.years?.filter((y) => y.run_id === run?.run_id) ?? [] }
   })
   if (employment.length > 1 && employment.every((e) => e.own.length)) employment.push({ university: '모든 대학', own: total(employment.flatMap((e) => e.own)) })
+  const quarantined = found.reasons?.reduce((n, r) => n + r.count, 0) ?? 0
+  // 원천마다 그날 마지막으로 검증한 실행 가운데 격리 목록이 없는 것
+  const checked = found.runs?.filter((r) => r.read_count !== null) ?? []
+  const unlisted = checked.filter((r) => r.carried === null && r === checked.find((c) => c.university === r.university && c.source_code === r.source_code))
 
   return (
     <>
@@ -85,7 +89,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
             </section>
           ))}
           <p className="help">
-            입력은 그 실행이 읽은 행입니다. <strong>입력 = 적재 + 격리 + 다시 읽은 중복</strong>이 맞지 않으면 승인하지 않습니다. &lsquo;이전 격리&rsquo;는 전에 읽었지만 아직 해결되지 않아 이번에 읽은 행에는 없는 건수입니다.
+            입력은 그 실행이 읽은 행입니다. <strong>입력 = 적재 + 격리 + 다시 읽은 중복</strong>이 맞지 않으면 승인하지 않습니다. &lsquo;이전 격리&rsquo;는 전에 읽었지만 아직 해결되지 않은 것으로, 이번에 새로 격리한 건수에는 들어 있지 않습니다.
           </p>
 
           <section aria-labelledby="by-year">
@@ -134,7 +138,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
                   <summary>격리한 행 보기</summary>
                   <Table name="격리한 행" head={['대학', '표', '원천 번호', '열', '사유', '원본 위치']}>
                     {found.items.map((i) => (
-                      <tr key={[i.source_table, i.raw_run_id, i.row_no].join()}>
+                      <tr key={[i.university, i.source_table, i.raw_run_id, i.row_no].join()}>
                         <th scope="row">{i.university}</th>
                         <td>{TABLES[i.source_table] ?? i.source_table}</td>
                         <td>{i.source_record_id ?? '–'}</td>
@@ -147,13 +151,14 @@ export default async function Operations({ searchParams }: { searchParams: Promi
                     ))}
                   </Table>
                   <p className="help">
-                    전체 {number(found.reasons.reduce((n, r) => n + r.count, 0))}행 가운데 {number(found.items.length)}행{found.items.length === ITEMS && '까지만 보여줍니다'}. 원래 값과 학번은 저장하지 않으며, 원본 위치로 저장된 원본에서 찾습니다.
+                    전체 {number(quarantined)}행{quarantined > ITEMS ? ` 가운데 ${ITEMS}행까지만 보여줍니다` : '입니다'}. 원래 값과 학번은 저장하지 않으며, 원본 위치로 저장된 원본에서 찾습니다.
                   </p>
                 </details>
               </>
             ) : (
-              <p className="empty">격리된 행이 없습니다.</p>
+              !unlisted.length && <p className="empty">격리된 행이 없습니다.</p>
             )}
+            {unlisted.length > 0 && <p className="empty">격리 목록을 아직 올리지 못한 원천이 있습니다: {unlisted.map((r) => `${r.university} ${names([r.source_code])}`).join(', ')}</p>}
           </section>
         </>
       )}

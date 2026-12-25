@@ -72,12 +72,12 @@ class School(Campus):
         found["HAKSA", "lake-pii", "student"] = [f"{c} varchar" for c in ("student_key", "student_no", "full_name", "phone", "email")], self.pii
         return found
 
-    def save(self, day, *sources, status="ACCEPTED", **values):
-        """원천마다 실행 하나. sources가 없으면 모든 원천. {원천: 실행 번호}"""
-        records, now, runs = self.world.ops, midnight_after(day) + timedelta(hours=5), {}
+    def save(self, day, *sources, status="ACCEPTED", hour=5, **values):
+        """다음 날 hour시에 원천마다 실행 하나. sources가 없으면 모든 원천. {원천: 실행 번호}"""
+        records, now, runs = self.world.ops, midnight_after(day) + timedelta(hours=hour), {}
         for source in sources or DEPENDS:
             with records.lock(self.id, source) as lock:
-                runs[source] = run = records.start(lock, self.id, source, day, now, records.accepted(self.id, source, before=day), file_received_at=now - timedelta(hours=9))
+                runs[source] = run = records.start(lock, self.id, source, day, now, records.accepted(self.id, source, before=day), file_received_at=midnight_after(day) - timedelta(hours=4))
                 if status in ("FAILED", "RUNNING"):
                     if status == "FAILED":
                         records.update(run, status=status, failure="SOURCE_UNAVAILABLE", finished_at=now)

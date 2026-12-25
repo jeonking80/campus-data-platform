@@ -15,6 +15,7 @@ export const OPERATIONS = { href: '/operations', name: '데이터 운영' }
 
 /** 역할마다 볼 수 있는 화면. 첫 번째가 시작 화면. 화면을 숨기는 것일 뿐이고 데이터는 RLS가 막는다 */
 export function screens(role: Role): { href: string; name: string }[] {
+  if (role === 'PLATFORM_ADMIN') return [] // 대학에 속하지 않는다. 관리 화면은 3단계에서 만든다
   if (role === 'DATA_OPERATOR') return [OPERATIONS]
   return role === 'UNIV_ADMIN' ? [DASHBOARD, OPERATIONS] : [DASHBOARD]
 }

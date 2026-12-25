@@ -5,7 +5,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import psycopg
@@ -49,12 +49,15 @@ ADJUST = """
     -- 게시에 쓴 실행보다 나중에 실패한 실행과 중단된 실행
     insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, started_at, ended_at, error_code)
       values ('LATER-FAILED', 1, 'EMPLOYMENT', '2026-12-20', 'FAILED', '2026-12-21 09:00:00+09', '2026-12-21 09:21:45+09', 'SOURCE_UNAVAILABLE');
-    insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, read_count, valid_count, quarantined_count, reread_count, started_at, ended_at)
-      values ('LATER-BLOCKED', 1, 'INDUSTRY', '2026-12-20', 'BLOCKED', 1234, 1200, 34, 0, '2026-12-21 09:30:00+09', '2026-12-21 09:30:42+09');
+    insert into svc.pipeline_run (run_id, university_id, source_code, as_of_date, status, read_count, valid_count, quarantined_count, reread_count, started_at, ended_at, quarantine_listed)
+      values ('LATER-BLOCKED', 1, 'INDUSTRY', '2026-12-20', 'BLOCKED', 1234, 1200, 34, 0, '2026-12-21 09:30:00+09', '2026-12-21 09:30:42+09', true);
     insert into svc.quarantine_item (run_id, university_id, source_table, raw_run_id, row_no, reason_code, is_derived)
       select 'LATER-BLOCKED', 1, 'INTERNSHIP', 'LATER-BLOCKED', n, 'PARENT_QUARANTINED', true from generate_series(1, 34) n;
     -- 조사연도별 기록이 생기기 전의 실행
     delete from svc.pipeline_year_count using svc.pipeline_run r where r.run_id = pipeline_year_count.run_id and r.as_of_date = '2026-12-19' and r.university_id = 2;
+    -- 지난 기준일의 격리 목록을 읽지 못한 원천
+    update svc.pipeline_run set quarantine_listed = false where as_of_date = '2026-12-18' and university_id = 2 and source_code = 'HAKSA_GRADE';
+    delete from svc.quarantine_item using svc.pipeline_run r where r.run_id = quarantine_item.run_id and r.as_of_date = '2026-12-18' and r.university_id = 2;
     -- 누리대: 산식 버전 2, 전년이 비공개, 산학협력 파일 없음
     insert into svc.metric_value (release_id, university_id, metric_code, formula_version, ref_year, department_key, department_name, segment, status, numerator, denominator, value, period_state)
       select release_id, university_id, metric_code, 2, ref_year, department_key, department_name, segment, status, numerator, denominator, case when metric_code = 'EMP_RATE' then value - 11.1 else value end, period_state
@@ -71,11 +74,14 @@ def seed(admin, name, ops_login, folder):
     fill(gaon)
     gaon.bad = {"EMPLOYMENT": bad(3, "DUPLICATE_EXACT", record="70") + [{**r, "row_no": 950} for r in bad(1, "STUDENT_NOT_FOUND", "STUDENT_NO", record="71")],
                 "GRADE": bad(2, "RANGE_INVALID", "SCORE", record="80"), "INTERNSHIP": bad(105, "PARENT_QUARANTINED", derived=True, record="I-")}
+    world.schools["NURI"].bad = {"GRADE": bad(2, "RANGE_INVALID", "SCORE", record="90")}
     world.sql("update svc.published_state set min_gap = '0'")
+    before = DAYS[0] - timedelta(days=1)         # 게시하지 않고 지나간 날. 하루에 두 번 실행했다
+    world.save(before)
+    gaon.save(before, "EMPLOYMENT", hour=6)
     world.save(DAYS[0])
     world.publish(DAYS[0])
-    gaon.save(DAYS[0], "EMPLOYMENT")             # 같은 날 다시 실행
-    world.publish(DAYS[0])
+    gaon.save(DAYS[0], "EMPLOYMENT", hour=6)             # 게시한 날을 다시 처리하고, 게시는 다음 날 것만 했다
     world.save(DAYS[1], NURI="LMS")
     world.publish(DAYS[1])
     world.sql(ADJUST)
@@ -83,7 +89,7 @@ def seed(admin, name, ops_login, folder):
     world.sql("""insert into svc.university values (8, 'EMPTY', '게시 전 대학교', 'KR-11'), (9, 'FAILED', '첫 게시 실패 대학교', 'KR-11');
         insert into svc.published_university (university_id, last_attempt_as_of, last_attempt_status, last_attempt_at, last_failed_sources) values (9, '2026-12-20', 'FAILED', now(), '{HAKSA}');
         insert into svc.sso_config (issuer, university_id, client_id) values ('demo:EMPTY', 8, 'demo'), ('demo:FAILED', 9, 'demo');
-        insert into svc.user_account (university_id, issuer, subject, role) values (8, 'demo:EMPTY', 'UNIV_ADMIN', 'UNIV_ADMIN'), (9, 'demo:FAILED', 'UNIV_ADMIN', 'UNIV_ADMIN'), (1, 'demo:GAON', 'LEAVER', 'UNIV_ADMIN')""")
+        insert into svc.user_account (university_id, issuer, subject, role) values (8, 'demo:EMPTY', 'UNIV_ADMIN', 'UNIV_ADMIN'), (9, 'demo:FAILED', 'UNIV_ADMIN', 'UNIV_ADMIN'), (1, 'demo:GAON', 'LEAVER', 'UNIV_ADMIN'), (null, 'demo:PLATFORM', 'PLATFORM_ADMIN', 'PLATFORM_ADMIN')""")
 
 
 def main():

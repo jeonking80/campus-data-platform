@@ -112,6 +112,63 @@ def test_val33_quarantine_has_no_raw_values(world):
     assert counts["HAKSA_GRADE"] == (62, 60, 2) and counts["LMS"] == (2, 2, 0)
 
 
+RANGE = {"row_no": 3, "column_name": "SCORE", "reason_code": "RANGE_INVALID", "is_derived": False}
+
+
+def listed(world):
+    """{실행: (목록을 올렸는지, 목록의 행 수)}. 가온대"""
+    return {r["run_id"]: (r["quarantine_listed"], r["n"]) for r in world.sql("""select run_id, quarantine_listed, (select count(*) from svc.quarantine_item q where q.run_id = r.run_id) n
+                                                                               from svc.pipeline_run r where university_id = 1""")}
+
+
+def test_pub36_quarantine_of_days_not_published(world):
+    """게시하지 않고 지나간 날과 게시한 뒤 다시 처리한 날도 마지막으로 검증한 실행의 격리 목록이 있다. 올린 것은 다시 읽지 않는다"""
+    s = world.schools["GAON"]
+    s.bad = {"GRADE": [RANGE, {**RANGE, "row_no": 4}]}
+    first = s.save(ONE)
+    world.schools["NURI"].save(ONE)
+    again = s.save(ONE, "HAKSA_GRADE")
+    s.save(ONE, "HAKSA_GRADE", status="FAILED")
+    world.save(TWO)
+    assert world.publish(TWO) == BOTH
+    found = listed(world)
+    assert found[first["HAKSA_GRADE"]] == (False, 0) and found[again["HAKSA_GRADE"]] == (True, 2) and found[first["LMS"]] == (True, 0)
+    assert sum(on for on, _ in found.values()) == 12                    # 이틀, 원천 6개
+
+    third = s.save(TWO, "HAKSA_GRADE")                                  # 게시한 날을 다시 처리하고 다음 날만 게시한다
+    world.save(THREE)
+    publisher, read = world.publisher(THREE), []
+    keep = publisher.quarantined
+    publisher.quarantined = lambda plan, run: read.append(run["run_id"]) or keep(plan, run)
+    assert publisher.publish(THREE) == BOTH
+    assert listed(world)[third["HAKSA_GRADE"]] == (True, 2)
+    assert len(read) == 13 and not set(read) & set(found)               # 새 날의 두 대학 12개와 다시 처리한 1개
+    done = listed(world)
+    assert world.publish(THREE) == BOTH and listed(world) == done       # 다시 게시해도 올렸다는 표시가 남는다
+
+
+def test_pub36_old_quarantine_does_not_stop_publishing(world, caplog):
+    """지난 기준일의 격리 목록을 읽지 못해도 게시하고, 올리지 못했다고 남긴다. 다음 게시에서 다시 올린다. 게시할 실행의 것이면 게시하지 않는다"""
+    s = world.schools["GAON"]
+    s.bad = {"GRADE": [RANGE]}
+    old = s.save(ONE)
+    world.schools["NURI"].save(ONE)
+    file, = (world.root / "lake-quarantine").glob(f"HAKSA_GRADE/GRADE/univ=GAON/*/run={old['HAKSA_GRADE']}/*.parquet")
+    hidden = file.rename(file.with_suffix(".hidden"))
+    world.save(TWO)
+    assert world.publish(TWO) == BOTH and listed(world)[old["HAKSA_GRADE"]] == (False, 0)
+    assert f"GAON {ONE} HAKSA_GRADE의 격리 목록을 읽지 못했습니다" in caplog.text
+    hidden.rename(file)
+    world.save(THREE)
+    assert world.publish(THREE) == BOTH and listed(world)[old["HAKSA_GRADE"]] == (True, 1)
+
+    new = s.save(DAYS[3])
+    world.schools["NURI"].save(DAYS[3])
+    file, = (world.root / "lake-quarantine").glob(f"HAKSA_GRADE/GRADE/univ=GAON/*/run={new['HAKSA_GRADE']}/*.parquet")
+    file.rename(file.with_suffix(".hidden"))
+    assert world.publish(DAYS[3]) == {"GAON": ["PUBLISH"], "NURI": []}
+
+
 def test_pub35_counts_by_survey_year(world):
     """취업 등록의 조사연도별 건수가 서비스 DB까지 온다. 합하면 실행 이력의 건수와 같다"""
     gaon, nuri = world.schools.values()

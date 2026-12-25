@@ -211,6 +211,7 @@ create table svc.pipeline_run (
   status text not null check (status in ('RUNNING','FAILED','BLOCKED','ACCEPTED')),
   read_count int, valid_count int, quarantined_count int, reread_count int,
   started_at timestamptz not null, ended_at timestamptz, error_code text,
+  quarantine_listed boolean not null default false,    -- quarantine_item에 이 실행의 격리 목록을 올렸는지. 올린 목록이 0행일 수도 있다
   unique (run_id, university_id),
   -- 건수가 비어 있으면 비교 결과가 NULL이 되어 제약을 통과하므로 먼저 확인한다
   check (status <> 'ACCEPTED' or (
