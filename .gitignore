@@ -6,3 +6,11 @@ __pycache__/
 .pytest_cache/
 # 생성기가 만드는 가상 데이터
 /data/
+# 웹
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+web/.env*.local
+web/test-results/
+web/playwright-report/

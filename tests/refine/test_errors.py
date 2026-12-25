@@ -87,11 +87,12 @@ def test_val56_counts_by_survey_year(world):
     """조사연도별 건수. 연도가 비었거나 형식이나 범위가 틀린 행은 연도 없이 한데 모인다. 합하면 전체와 같다"""
     a, b, c, d, e, f = list(NO.values())[:6]
     rows = [job(1, a), job(1, a), job(2, b, outcome_code="Z99"), job(3, c, survey_year="2025"), job(4, NO["VAL-16"], survey_year="2025"),
-            job(5, d, survey_year=None), job(6, e, survey_year="26년"), job(7, f, survey_year="99999"), job(8, "2022999999", survey_year="1026", outcome_code="Z99")]
+            job(5, d, survey_year=None), job(6, e, survey_year="26년"), job(7, f, survey_year="99999"), job(8, "2022999999", survey_year="1026", outcome_code="Z99"),
+            job(9, None, survey_year="99999")]          # 앞선 열의 오류가 먼저 걸려도 이 연도를 쓰지 않는다
     run = world.branch("HAKSA").run("EMPLOYMENT", EMPLOYMENT=rows)
     found = run.counts["EMPLOYMENT"]
-    assert sorted(((y["survey_year"], *(y[n] for n in YEAR_COUNTS)) for y in found["years"]), key=str) == [(2025, 2, 1, 0, 1, 0), (2026, 3, 1, 2, 0, 0), (None, 4, 0, 4, 0, 0)]
-    assert tuple(found[n] for n in YEAR_COUNTS) == (9, 2, 6, 1, 0)
+    assert sorted(((y["survey_year"], *(y[n] for n in YEAR_COUNTS)) for y in found["years"]), key=str) == [(2025, 2, 1, 0, 1, 0), (2026, 3, 1, 2, 0, 0), (None, 5, 0, 5, 0, 0)]
+    assert tuple(found[n] for n in YEAR_COUNTS) == (10, 2, 7, 1, 0)
     # 표본 전체에서도 합계가 맞고, 다른 표는 연도별로 세지 않는다
     every = world.employment.counts["EMPLOYMENT"]
     assert all(sum(y[n] for y in every["years"]) == every[n] for n in YEAR_COUNTS) and "years" not in world.haksa.counts["STUDENT"]

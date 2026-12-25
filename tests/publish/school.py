@@ -5,6 +5,7 @@ import os
 import secrets
 import signal
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 import duckdb
@@ -171,7 +172,7 @@ class World:
         found = {"active": self.active}
         for t in DETAIL:
             found[t] = sorted(json.dumps({**r, "slot": None}, default=str, sort_keys=True) for r in self.sql(f"select * from svc.{t} where slot = %s", (self.active,)))
-        for t in ("release", "metric_value", "published_university", "pipeline_run", "quarantine_item"):
+        for t in ("release", "metric_value", "published_university", "pipeline_run", "pipeline_year_count", "quarantine_item"):
             found[t] = sorted(json.dumps(r, default=str, sort_keys=True) for r in self.sql(f"select * from svc.{t}"))
         return found
 
@@ -234,16 +235,25 @@ def crash(admin, name, ops_login, root, day, stage):
     world.publish(day, kind=Crashing, stage=stage, how="kill", admin=world.admin)
 
 
-@pytest.fixture(scope="session")
-def databases():
+@contextmanager
+def temporary():
+    """시험용 데이터베이스 2개(서비스 DB, 운영 DB). 끝나면 지운다"""
     admin, name = admin_login(), f"test_{secrets.token_hex(4)}"
     ops_login = ops.prepare(admin, f"{name}_ops", secrets.token_hex(8))
-    service_db.prepare(admin, name, {}, UNIVS.values())
-    yield admin, name, ops_login
-    with psycopg.connect(**admin, autocommit=True) as con:
-        for d in (name, f"{name}_ops"):
-            con.execute(f"drop database {d} with (force)")
-        con.execute(f"drop role {name}_ops")
+    try:
+        service_db.prepare(admin, name, {}, UNIVS.values())
+        yield admin, name, ops_login
+    finally:
+        with psycopg.connect(**admin, autocommit=True) as con:
+            for d in (name, f"{name}_ops"):
+                con.execute(f"drop database if exists {d} with (force)")
+            con.execute(f"drop role {name}_ops")
+
+
+@pytest.fixture(scope="session")
+def databases():
+    with temporary() as made:
+        yield made
 
 
 @pytest.fixture

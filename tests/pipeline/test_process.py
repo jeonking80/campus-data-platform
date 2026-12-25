@@ -119,7 +119,7 @@ def test_val51_mismatch_cannot_be_approved(linked, pg):
     linked.engine.change = {"EMPLOYMENT": {"loaded": len(ROWS) - 1}}
     assert linked.runner.run_day(DAY)["EMPLOYMENT"] == "FAILED"
     run = linked.last("EMPLOYMENT")
-    assert (run["failure"], run["failure_detail"]) == ("MISMATCH", "EMPLOYMENT: 수집 대조가 맞지 않음") and linked.ops.counts(run["run_id"]) == {}
+    assert (run["failure"], run["failure_detail"]) == ("MISMATCH", "EMPLOYMENT: 수집, 조사연도마다 대조가 맞지 않음") and linked.ops.counts(run["run_id"]) == {}
     with pytest.raises(ValueError, match="중단된 실행만"):
         linked.ops.approve(run["run_id"], "운영자", "확인함", linked.clock.now())
     # 코드를 거치지 않고 고쳐도 DB가 막는다

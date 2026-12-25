@@ -13,7 +13,8 @@
 
 | 도구 | 버전 |
 |---|---|
-| Python | 로컬 3.13, CI 3.11과 3.13, Glue 3.11 |
+| Python | 로컬 3.13, CI 3.11·3.12·3.13, Glue 3.11 |
+| Java | 17 (CI의 PySpark 시험) |
 | PostgreSQL | 17.12. 구조 시험은 16.16에서도 |
 | Oracle Database Free | 23.26.4 |
 | SeaweedFS | 4.59 |

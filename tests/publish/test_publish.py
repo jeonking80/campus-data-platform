@@ -16,6 +16,7 @@ from school import DAYS, UNIVS
 
 ONE, TWO, THREE = DAYS[:3]
 BOTH = {"GAON": [], "NURI": []}
+HISTORY = ("pipeline_run", "pipeline_year_count")       # 실패한 날에도 남는 실행 이력
 REQUIRED = [s for s in DEPENDS if s != "INDUSTRY"]
 
 
@@ -154,7 +155,7 @@ def test_pub04_both_fail(published):
     published.save(TWO, GAON="HAKSA", NURI="LMS")
     assert published.publish(TWO) == {"GAON": ["HAKSA"], "NURI": ["LMS"]}
     after = published.snapshot()
-    assert {k for k in before if before[k] != after[k]} == {"published_university", "pipeline_run"}         # 상태와 실행 이력만 바뀐다
+    assert {k for k in before if before[k] != after[k]} == {"published_university", *HISTORY}         # 상태와 실행 이력만 바뀐다
     assert published.screen("GAON") == (ONE, "FAILED", ["HAKSA"]) and published.screen("NURI") == (ONE, "FAILED", ["LMS"])
     assert {(r["source_code"], r["error_code"]) for r in published.sql("select * from svc.pipeline_run where status = 'FAILED'")} == {("HAKSA", "SOURCE_UNAVAILABLE"), ("LMS", "SOURCE_UNAVAILABLE")}
 
@@ -249,7 +250,7 @@ def test_lost_row_while_carrying_stops_everything(published):
     with pytest.raises(PublishFailed, match="^Mismatch "):
         published.publish(TWO)
     after = published.snapshot()
-    assert {k for k in before if before[k] != after[k]} == {"published_university", "pipeline_run"}
+    assert {k for k in before if before[k] != after[k]} == {"published_university", *HISTORY}
     assert published.screen("GAON") == (ONE, "FAILED", ["PUBLISH"]) and published.screen("NURI") == (ONE, "FAILED", ["LMS"])
 
 
@@ -281,7 +282,7 @@ def test_failure_after_loading_keeps_the_old_result(published):
     published.save(TWO)
     with pytest.raises(PublishFailed, match="^CheckViolation 23514") as e:
         published.publish(TWO)
-    assert "EMP_RATE" not in str(e.value) and {k for k, v in published.snapshot().items() if before[k] != v} == {"published_university", "pipeline_run"}
+    assert "EMP_RATE" not in str(e.value) and {k for k, v in published.snapshot().items() if before[k] != v} == {"published_university", *HISTORY}
     assert published.screen("GAON") == (ONE, "FAILED", ["PUBLISH"])
 
 

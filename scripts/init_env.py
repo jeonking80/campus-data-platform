@@ -21,6 +21,22 @@ IDENTITIES = {
 
 
 def main():
+    root_env()
+    web_env()
+
+
+def web_env():
+    """화면이 읽는 설정. 앱 계정의 접속 주소와 세션의 서명 키만 준다"""
+    path = ROOT / "web" / ".env.local"
+    if path.exists():
+        return
+    env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if "=" in line)
+    url = f"postgresql://app_user:{env['APP_USER_PASSWORD']}@127.0.0.1:{env.get('SERVICE_PORT', 5434)}/svc"
+    write(path, f"DATABASE_URL={url}\nSESSION_SECRET={secrets.token_hex(32)}\nDEMO_LOGIN=1\n", 0o600)
+    print("만들었습니다: web/.env.local")
+
+
+def root_env():
     env_file, s3_file = ROOT / ".env", ROOT / ".local" / "s3.json"
     if env_file.exists() != s3_file.exists():
         sys.exit(".env와 .local/s3.json 중 하나만 있어 바꾸지 않았습니다. 새로 만들려면 데이터 볼륨과 함께 지우세요.")

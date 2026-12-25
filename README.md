@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-**1단계(데이터 핵심)** 를 마치고 **2단계(첫 공개)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하는 것까지 됩니다. 화면은 아직 없습니다.
+**1단계(데이터 핵심)** 를 마치고 **2단계(첫 공개)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드에서 보는 것까지 됩니다. 아직 공개한 주소는 없습니다.
 
 ## 문서
 
@@ -137,6 +137,36 @@ uv run python -m pipeline publish --day 2026-12-19
 
 ```bash
 uv run pytest tests/publish -n auto
+```
+
+### 화면 실행
+
+Node.js 22 이상이 필요합니다. 먼저 위의 순서대로 게시까지 마칩니다. 체험 로그인에 쓸 계정을 만듭니다.
+
+```bash
+uv run python -m pipeline.service_db --demo
+```
+
+`web` 폴더에서 설치하고 실행합니다. 설정(`web/.env.local`)은 `scripts/init_env.py`가 만듭니다. 이전에 1번을 실행했다면 한 번 더 실행하세요.
+
+```bash
+npm --prefix web ci
+```
+
+```bash
+npm --prefix web run dev
+```
+
+http://localhost:3000 에서 대학과 역할을 고르면 통합 대시보드가 나옵니다.
+
+화면 시험은 작은 대학 두 곳을 시험용 DB에 게시한 뒤 실제 브라우저로 확인합니다. `service-db`만 있으면 됩니다. 처음 한 번은 `web` 폴더에서 `npx playwright install chromium`으로 브라우저를 받습니다.
+
+```bash
+npm --prefix web run build
+```
+
+```bash
+uv run python tests/web/run.py
 ```
 
 ### 검증 규칙 시험하기

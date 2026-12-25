@@ -42,7 +42,10 @@ def reconcile(table, c, saved, previous):
         "유효 행과 키": c["valid_rows"] == c["valid"],
     }
     if table == "EMPLOYMENT":
-        checks["조사연도별 합계"] = all(sum(y[n] for y in c["years"]) == c[n] for n in YEAR_COUNTS)
+        years = c["years"]
+        checks["조사연도별 합계"] = all(sum(y[n] for y in years) == c[n] for n in YEAR_COUNTS)
+        # 두 해의 오차가 서로 지워지면 합계만으로는 찾을 수 없다
+        checks["조사연도마다"] = all(y["read"] == y["loaded"] + y["cause"] + y["derived"] + y["reread"] for y in years) and len({y["survey_year"] for y in years}) == len(years)
     if wrong := [name for name, ok in checks.items() if not ok]:
         raise Mismatch(f"{table}: {', '.join(wrong)} 대조가 맞지 않음")
 

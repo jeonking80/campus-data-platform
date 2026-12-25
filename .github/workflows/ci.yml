@@ -82,6 +82,32 @@ jobs:
       - run: uv run --locked --no-group spark pytest tests/publish -n auto
         env: {TEST_PG_PASSWORD: ci-only}
 
+  web:
+    name: 화면 시험 (값, 로그인, 접근성, 휴대전화)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env: {POSTGRES_PASSWORD: ci-only}       # 이 작업이 끝나면 사라지는 DB
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.11.32"}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: "22"}
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: web
+      - run: uv run --locked --no-group spark python tests/web/run.py
+        env: {TEST_PG_PASSWORD: ci-only}
+
   refine:
     name: 검증·격리 시험 (PySpark)
     runs-on: ubuntu-24.04

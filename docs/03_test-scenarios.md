@@ -1,6 +1,6 @@
 # 시험 목록
 
-- 버전: v0.15 (v0.2 검토 통과 후 보완: STA-04, STA-08, VAL-16, COL-16~22, VAL-22~28, RUN-08~14, MET-09~12, SUP-08~11, PUB-09~15, PUB-27, PUB-33~35, VAL-55, VAL-56 추가)
+- 버전: v0.16 (v0.2 검토 통과 후 보완: STA-04, STA-08, VAL-16, COL-16~22, VAL-22~28, RUN-08~14, MET-09~12, SUP-08~11, PUB-09~15, PUB-27, PUB-33~35, VAL-55, VAL-56 추가)
 - 작성일: 2026-12-23
 - 기준 문서: [프로젝트 기획서](00_proposal.md), [데이터 설계서](01_data-design.md), [지표 정의서](02_metric-definitions.md)
 - 함께 보는 파일: [목록 점검](design/check_test_list.py). 번호 중복, 빠진 격리 사유·지표·시나리오가 없는지 자동으로 대조합니다.

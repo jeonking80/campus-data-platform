@@ -67,12 +67,23 @@ def test_val55_years_do_not_add_up(name):
     """조사연도별 건수의 합이 전체와 다르면 어느 해의 행을 잃어버렸거나 두 번 센 것이다"""
     good = counts(200, 10, 5, reread=3, before=100)
     (all_years,) = good["years"]
-    parts = [{**all_years, "survey_year": None, **{n: 1 for n in YEAR_COUNTS}}, {**all_years, **{n: all_years[n] - 1 for n in YEAR_COUNTS}}]
+    unknown = {"survey_year": None, "read": 4, "loaded": 1, "cause": 1, "derived": 1, "reread": 1}
+    parts = [unknown, {**all_years, **{n: all_years[n] - unknown[n] for n in YEAR_COUNTS}}]
     reconcile("EMPLOYMENT", {**good, "years": parts}, 203, PREVIOUS)
     parts[1][name] -= 1
     with pytest.raises(Mismatch, match="조사연도별 합계"):
         reconcile("EMPLOYMENT", {**good, "years": parts}, 203, PREVIOUS)
     reconcile("GRADE", {**good, "years": parts}, 203, PREVIOUS)        # 취업 등록만 연도별로 센다
+
+
+@pytest.mark.parametrize("change", ({"read": 5, "loaded": 1}, {"survey_year": 2026}))
+def test_val55_errors_that_cancel_out(change):
+    """합계는 맞지만 한 해의 건수가 어긋나거나 같은 해가 두 번 있다"""
+    good = counts(200, 10)
+    (all_years,) = good["years"]
+    odd = {"survey_year": 2025, **dict.fromkeys(YEAR_COUNTS, 0), **change}
+    with pytest.raises(Mismatch, match="조사연도마다"):
+        reconcile("EMPLOYMENT", {**good, "years": [odd, {**all_years, **{n: all_years[n] - odd[n] for n in YEAR_COUNTS}}]}, 200, None)
 
 
 def test_every_table_has_rules_and_limits():

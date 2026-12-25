@@ -1,5 +1,5 @@
 """서비스 DB: 역할, 구조, 대학. 준비: uv run python -m pipeline.service_db
-구조가 바뀌었으면 --reset을 붙인다. 게시한 데이터를 모두 지우고 새로 만든다"""
+구조가 바뀌었으면 --reset을 붙인다. 게시한 데이터를 모두 지우고 새로 만든다. 체험 로그인에 쓸 계정은 --demo로 만든다"""
 import argparse
 import hashlib
 
@@ -9,6 +9,7 @@ from psycopg import sql
 from . import settings
 
 NAME, FOLDER = "svc", settings.ROOT / "service_db"
+DEMO_ROLES = ("UNIV_ADMIN", "CAREER_STAFF", "PROJECT_STAFF")
 
 
 class SchemaChanged(RuntimeError):
@@ -50,16 +51,27 @@ def prepare(admin, name, passwords, univs, reset=False):
                                  [(u.id, u.code, u.name, u.sido) for u in univs])
 
 
+def demo_accounts(admin, name, univs):
+    """체험 로그인의 계정 (web/src/lib/demo.ts). 비밀번호는 없고, 웹에서 체험 로그인을 켰을 때만 쓸 수 있다. 여러 번 실행해도 된다"""
+    with psycopg.connect(**{**admin, "dbname": name}, options="-c role=migrator") as con, con.cursor() as cur:
+        cur.executemany("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", [(f"demo:{u.code}", u.id) for u in univs])
+        cur.executemany("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing",
+                        [(u.id, f"demo:{u.code}", role, role) for u in univs for role in DEMO_ROLES])
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python -m pipeline.service_db")
     parser.add_argument("--reset", action="store_true", help="게시한 데이터를 모두 지우고 구조를 새로 만든다")
-    reset, env = parser.parse_args().reset, settings.load_env()
+    parser.add_argument("--demo", action="store_true", help="체험 로그인에 쓸 계정을 만든다")
+    args, env, univs = parser.parse_args(), settings.load_env(), settings.universities().values()
     admin = settings.postgres(env, "SERVICE_PORT", 5434, dbname="postgres", user="postgres", password=env["SERVICE_ADMIN_PASSWORD"])
     try:
-        prepare(admin, NAME, {"publisher": env["PUBLISHER_PASSWORD"], "app_user": env["APP_USER_PASSWORD"]}, settings.universities().values(), reset)
+        prepare(admin, NAME, {"publisher": env["PUBLISHER_PASSWORD"], "app_user": env["APP_USER_PASSWORD"]}, univs, args.reset)
     except SchemaChanged as e:
         print(e)
         return 1
+    if args.demo:
+        demo_accounts(admin, NAME, univs)
     print("서비스 DB를 준비했습니다.")
     return 0
 
