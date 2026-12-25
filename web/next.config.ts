@@ -9,7 +9,9 @@ const headers = [
 
 export default {
   poweredByHeader: false,
-  agentRules: false, // 저장소의 AGENTS.md를 바꾸지 않게 한다
+  // next dev가 AI 에이전트용 지시문(AGENTS.md)을 만들지 않게 한다. 규칙은 저장소의 AGENTS.md만 따른다
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   turbopack: { root: import.meta.dirname },
   headers: async () => [{ source: '/:path*', headers }],
 } satisfies NextConfig
