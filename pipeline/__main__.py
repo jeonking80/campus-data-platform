@@ -2,6 +2,7 @@
   uv run python -m pipeline run --univ GAON --day 2026-12-23
   uv run python -m pipeline reprocess --univ GAON --from 2026-12-20
   uv run python -m pipeline publish --day 2026-12-23
+  uv run python -m pipeline upload
   uv run python -m pipeline approve 20261224T050000-1a2b3c4d --by 운영자 --reason "학과 통합으로 줄어든 것을 확인함"
 """
 import argparse
@@ -12,7 +13,7 @@ import boto3
 import pyarrow.fs
 from botocore.config import Config
 
-from . import lake, ops, service_db, settings
+from . import lake, neon, ops, service_db, settings
 from .process import GlueEngine, Processor
 from .publish import Publisher, PublishFailed, PublishRefused
 from .runner import DEPENDS, Runner
@@ -49,6 +50,23 @@ def publish(env, univs, records, day):
     return int(any(results.values()))
 
 
+def upload(env, univs):
+    if not env.get("NEON_DATABASE_URL"):
+        print(".env에 NEON_DATABASE_URL이 없습니다. README의 '공개 데모에 올리기'를 확인하세요")
+        return 2
+    try:
+        results = neon.upload(service_db.publisher(env), neon.Neon(env["NEON_DATABASE_URL"]), list(univs.values()))
+    except neon.UploadRefused as e:
+        print(e)
+        return 2
+    except neon.NeonError as e:
+        print(f"올리지 못했습니다: {e}. 같은 명령을 다시 실행하세요. 이미 올라갔어도 결과는 같습니다")
+        return 1
+    for code, (day, new) in results.items():
+        print(f"{univs[code].name}: 화면의 기준일 {day or '없음'}, 새로 올린 게시 {new}건")
+    return 0
+
+
 def main():
     univs = settings.universities()
     parser = argparse.ArgumentParser(prog="python -m pipeline")
@@ -63,12 +81,15 @@ def main():
     again.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="다시 정제할 첫 기준일")
     push = commands.add_parser("publish", help="승인된 결과로 모든 대학의 서비스 DB를 새 기준일로 바꾼다")
     push.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
+    commands.add_parser("upload", help="로컬에 게시한 지표와 실행 이력을 공개 데모의 Neon에 올린다")
     approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
     approve.add_argument("run_id")
     approve.add_argument("--by", required=True)
     approve.add_argument("--reason", required=True)
     args, env = parser.parse_args(), settings.load_env()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.command == "upload":
+        return upload(env, univs)
     records = ops.Ops(ops.login(env))
     if args.command == "approve":
         records.approve(args.run_id, args.by, args.reason, datetime.now(KST))

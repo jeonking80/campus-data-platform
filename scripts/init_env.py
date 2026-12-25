@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUCKETS = ("lake-raw", "lake-quarantine", "lake-refined", "lake-pii")
-PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER")
+PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER", "NEON_APP_USER")
 # 작업마다 필요한 버킷만 허용한다 (데이터 설계서 5장)
 IDENTITIES = {
     "COLLECTOR": ["Read:lake-raw", "List:lake-raw", "Write:lake-raw"],

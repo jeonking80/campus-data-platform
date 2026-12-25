@@ -169,6 +169,32 @@ npm --prefix web run build
 uv run python tests/web/run.py
 ```
 
+### 공개 데모에 올리기
+
+로컬에서 게시하고 확인한 결과를 Neon에 그대로 옮깁니다. 지금은 지표, 게시 상태, 실행 이력, 격리 목록만 올리고 학생 상세는 올리지 않습니다. Neon의 HTTPS용 SQL 주소를 쓰므로 PostgreSQL 접속 포트가 막힌 곳에서도 됩니다.
+
+이 프로젝트만 쓰는 Neon 프로젝트를 PostgreSQL 17로 만들고, 소유자 역할의 접속 주소를 `.env`에 `NEON_DATABASE_URL=postgresql://...` 한 줄로 더합니다. 풀링이 없는 주소(`-pooler`가 없는 것)를 씁니다. 그다음 준비 명령을 처음 한 번 실행합니다.
+
+```bash
+python3 scripts/init_env.py
+```
+
+```bash
+uv run python -m pipeline.service_db --neon --demo
+```
+
+`publish`로 게시할 때마다 올립니다. 도중에 끊기면 아무것도 바뀌지 않으며, 같은 명령을 다시 실행하면 됩니다.
+
+```bash
+uv run python -m pipeline upload
+```
+
+권한, 내용, 크기가 로컬과 맞는지 확인합니다.
+
+```bash
+uv run pytest tests/local/test_neon.py -s
+```
+
 ### 검증 규칙 시험하기
 
 검증 규칙은 작은 표본으로 시험합니다. Java 17과 시험용 PostgreSQL(로컬에서는 위의 `service-db`)이 필요합니다. 전체 데이터는 `tests/local`에서 Glue 이미지로 확인합니다.

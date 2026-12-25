@@ -21,7 +21,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   if (!status) {
     // 대학에 속하지 않은 사용자
     if (first && first !== DASHBOARD) redirect(first.href)
-    return <p className="empty">볼 수 있는 화면이 없습니다.</p>
+    return (
+      <>
+        <h1>{DASHBOARD.name}</h1>
+        <p className="empty">볼 수 있는 화면이 없습니다.</p>
+      </>
+    )
   }
 
   const year = data.years.includes(asked) ? asked : data.years[0]

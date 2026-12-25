@@ -1,5 +1,5 @@
 """서비스 DB: 역할, 구조, 대학. 준비: uv run python -m pipeline.service_db
-구조가 바뀌었으면 --reset을 붙인다. 게시한 데이터를 모두 지우고 새로 만든다. 체험 로그인에 쓸 계정은 --demo로 만든다"""
+구조가 바뀌었으면 --reset을 붙인다. 게시한 데이터를 모두 지우고 새로 만든다. 체험 로그인에 쓸 계정은 --demo로 만든다. 공개 데모의 DB는 --neon을 붙인다"""
 import argparse
 import hashlib
 
@@ -20,10 +20,29 @@ def publisher(env):
     return settings.postgres(env, "SERVICE_PORT", 5434, dbname=NAME, user="publisher", password=env["PUBLISHER_PASSWORD"])
 
 
+def structure():
+    """(schema.sql, 그 지문). 지문은 만들 때 DB에 적어 두고, 구조가 바뀌었는지 볼 때 비교한다"""
+    schema = (FOLDER / "schema.sql").read_text(encoding="utf-8")
+    return schema, hashlib.sha256(schema.encode()).hexdigest()
+
+
+def universities(univs):
+    """[(SQL, 값들)]"""
+    return [("""insert into svc.university values (%s, %s, %s, %s)
+                on conflict (university_id) do update set code = excluded.code, name = excluded.name, sido_code = excluded.sido_code""", (u.id, u.code, u.name, u.sido)) for u in univs]
+
+
+def accounts(univs):
+    """체험 로그인의 계정 (web/src/lib/demo.ts). 비밀번호는 없고, 웹에서 체험 로그인을 켰을 때만 쓸 수 있다"""
+    issuers = [(f"demo:{u.code}", u.id, DEMO_ROLES) for u in univs] + [("demo:PLATFORM", None, ("DATA_OPERATOR",))]
+    return [("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", (issuer, univ)) for issuer, univ, _ in issuers] + [
+        ("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing", (univ, issuer, role, role))
+        for issuer, univ, roles in issuers for role in roles]
+
+
 def prepare(admin, name, passwords, univs, reset=False):
     """로컬의 데이터베이스를 준비한다. 여러 번 실행해도 된다. admin: 관리자의 접속 정보. passwords: {역할: 비밀번호}"""
-    ident, schema = sql.Identifier(name), (FOLDER / "schema.sql").read_text(encoding="utf-8")
-    digest = hashlib.sha256(schema.encode()).hexdigest()
+    ident, (schema, digest) = sql.Identifier(name), structure()
     with psycopg.connect(**admin, autocommit=True) as con:
         con.execute("select pg_advisory_lock(20263)")           # 두 곳에서 함께 역할을 바꾸면 한쪽이 오류로 끝난다
         con.execute((FOLDER / "roles.sql").read_text(encoding="utf-8"))
@@ -46,24 +65,25 @@ def prepare(admin, name, passwords, univs, reset=False):
         if not found or reset:
             con.execute(schema)
             con.execute(sql.SQL("comment on schema svc is {}").format(sql.Literal(digest)))
-        con.cursor().executemany("""insert into svc.university values (%s, %s, %s, %s)
-                                    on conflict (university_id) do update set code = excluded.code, name = excluded.name, sido_code = excluded.sido_code""",
-                                 [(u.id, u.code, u.name, u.sido) for u in univs])
+        for query, params in universities(univs):
+            con.execute(query, params)
 
 
 def demo_accounts(admin, name, univs):
-    """체험 로그인의 계정 (web/src/lib/demo.ts). 비밀번호는 없고, 웹에서 체험 로그인을 켰을 때만 쓸 수 있다. 여러 번 실행해도 된다"""
-    with psycopg.connect(**{**admin, "dbname": name}, options="-c role=migrator") as con, con.cursor() as cur:
-        cur.executemany("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", [(f"demo:{u.code}", u.id) for u in univs] + [("demo:PLATFORM", None)])
-        cur.executemany("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing",
-                        [(u.id, f"demo:{u.code}", role, role) for u in univs for role in DEMO_ROLES] + [(None, "demo:PLATFORM", "DATA_OPERATOR", "DATA_OPERATOR")])
+    """여러 번 실행해도 된다"""
+    with psycopg.connect(**{**admin, "dbname": name}, options="-c role=migrator") as con:
+        for query, params in accounts(univs):
+            con.execute(query, params)
 
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m pipeline.service_db")
     parser.add_argument("--reset", action="store_true", help="게시한 데이터를 모두 지우고 구조를 새로 만든다")
     parser.add_argument("--demo", action="store_true", help="체험 로그인에 쓸 계정을 만든다")
+    parser.add_argument("--neon", action="store_true", help="로컬이 아니라 공개 데모의 Neon을 준비한다")
     args, env, univs = parser.parse_args(), settings.load_env(), settings.universities().values()
+    if args.neon:
+        return neon_main(args, env, univs)
     admin = settings.postgres(env, "SERVICE_PORT", 5434, dbname="postgres", user="postgres", password=env["SERVICE_ADMIN_PASSWORD"])
     try:
         prepare(admin, NAME, {"publisher": env["PUBLISHER_PASSWORD"], "app_user": env["APP_USER_PASSWORD"]}, univs, args.reset)
@@ -73,6 +93,20 @@ def main():
     if args.demo:
         demo_accounts(admin, NAME, univs)
     print("서비스 DB를 준비했습니다.")
+    return 0
+
+
+def neon_main(args, env, univs):
+    from . import neon          # neon이 이 파일을 쓴다
+    if not env.get("NEON_DATABASE_URL"):
+        print(".env에 NEON_DATABASE_URL이 없습니다. README의 '공개 데모에 올리기'를 확인하세요")
+        return 2
+    try:
+        neon.prepare(neon.Neon(env["NEON_DATABASE_URL"]), env["NEON_APP_USER_PASSWORD"], univs, args.reset, args.demo)
+    except (SchemaChanged, neon.UploadRefused, neon.NeonError) as e:
+        print(e)
+        return 1
+    print("Neon을 준비했습니다.")
     return 0
 
 
