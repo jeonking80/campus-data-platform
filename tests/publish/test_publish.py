@@ -262,6 +262,31 @@ def test_failure_after_loading_keeps_the_old_result(published):
     assert published.screen("GAON") == (ONE, "FAILED", ["PUBLISH"])
 
 
+@pytest.mark.parametrize("failed", ([], ["HAKSA"]))
+@pytest.mark.parametrize("table, column", (("pipeline_run", "source_code"), ("quarantine_item", "reason_code")))
+def test_failure_in_the_history_is_still_shown(published, table, column, failed):
+    """실행 이력을 저장하다 실패해도 갱신에 실패했다는 표시는 남는다"""
+    published.sql(f"alter table svc.{table} add constraint broken check ({column} is null) not valid")
+    for s in published.schools.values():
+        s.bad["GRADE"] = [{"row_no": 1, "source_record_id": "1", "column_name": "SCORE", "reason_code": "RANGE_INVALID", "is_derived": False}]
+    before = published.snapshot()
+    published.save(TWO)
+    for s in published.schools.values():
+        for source in failed:
+            s.save(TWO, source, status="FAILED")
+    with pytest.raises(PublishFailed, match="^CheckViolation 23514"):
+        published.publish(TWO)
+    changed = {k for k, v in published.snapshot().items() if before[k] != v}
+    assert "published_university" in changed <= {"published_university", "pipeline_run"}
+    assert published.screen("GAON") == published.screen("NURI") == (ONE, "FAILED", failed or ["PUBLISH"])
+
+
+def test_ops_database_is_down(published, monkeypatch):
+    monkeypatch.setitem(published.ops.login, "port", 1)
+    with pytest.raises(PublishFailed, match="^OperationalError"):
+        published.publish(TWO)
+
+
 # ── 시작하지 않는 경우 ──────────────────────────────────────
 def refused(world, day, message):
     before = world.snapshot()
@@ -353,6 +378,42 @@ def test_choose_finds_an_unfinished_reprocess(world):
     s.save(TWO)
     s.save(ONE, "HAKSA_GRADE")
     assert choose(world.ops, 1, TWO)[1] == ["HAKSA_GRADE"] and choose(world.ops, 1, ONE)[1] == []
+
+
+@pytest.mark.parametrize("status", ("BLOCKED", "FAILED"))
+def test_choose_finds_an_unfinished_reprocess_of_industry(published, status):
+    """산학협력은 평소의 거부로는 게시를 막지 않지만, 재처리가 끝나지 않았으면 옛 규칙의 결과라 쓰지 않는다"""
+    s = published.schools["GAON"]
+    published.save(TWO)
+    s.save(ONE)                                 # 두 날을 재처리하다가 마지막 날의 산학협력에서 멈춤
+    s.save(TWO, *REQUIRED)
+    s.save(TWO, "INDUSTRY", status=status)
+    assert choose(published.ops, 1, TWO)[1] == ["INDUSTRY"] and choose(published.ops, 1, ONE)[1] == []
+    before = published.counts("GAON")
+    assert published.publish(TWO) == {"GAON": ["INDUSTRY"], "NURI": []}
+    assert published.counts("GAON") == before and published.screen("GAON") == (ONE, "FAILED", ["INDUSTRY"])
+    s.save(TWO, "INDUSTRY")
+    assert choose(published.ops, 1, TWO)[1] == []
+
+
+@pytest.mark.parametrize("status", ("BLOCKED", "FAILED"))
+def test_choose_finds_an_unfinished_reprocess_of_industry_in_one_day(world, status):
+    s = world.schools["GAON"]
+    first = s.save(ONE)
+    for source in REQUIRED:
+        s.save(ONE, source, raw_run_id=first[source])
+    s.save(ONE, "INDUSTRY", status=status)
+    assert choose(world.ops, 1, ONE)[1] == ["INDUSTRY"]
+
+
+def test_industry_is_not_blamed_for_its_parent(world):
+    """학사에서 멈춘 재처리는 산학협력을 시작하지 못한 것이므로 학사만 적는다"""
+    s = world.schools["GAON"]
+    s.save(ONE)
+    s.save(TWO)
+    s.save(ONE)
+    s.save(TWO, "HAKSA", status="BLOCKED")
+    assert choose(world.ops, 1, TWO)[1] == ["HAKSA"]
 
 
 def test_dead_run_is_a_failure(world):

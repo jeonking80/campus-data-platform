@@ -105,7 +105,7 @@ uv run python -m pipeline.ops
 uv run python -m pipeline run --univ GAON --day 2026-12-19
 ```
 
-결과는 원천마다 `ACCEPTED`(승인), `BLOCKED`(기준을 넘어 중단), `FAILED`(실패)로 나옵니다. 하나라도 승인되지 않으면 종료 코드가 1입니다. 산학협력의 실패는 게시를 막지 않지만 사람이 확인해야 하므로 마찬가지입니다. 중단된 실행은 내용을 확인한 뒤 화면에 나온 실행 번호로 승인하고, 하던 명령(`run`이나 `reprocess`)을 다시 실행합니다.
+결과는 원천마다 `ACCEPTED`(승인), `BLOCKED`(기준을 넘어 중단), `FAILED`(실패)로 나옵니다. 하나라도 승인되지 않으면 종료 코드가 1입니다. 산학협력의 실패는 게시를 막지 않지만(재처리하다 멈춘 경우는 막습니다) 사람이 확인해야 하므로 마찬가지입니다. 중단된 실행은 내용을 확인한 뒤 화면에 나온 실행 번호로 승인하고, 하던 명령(`run`이나 `reprocess`)을 다시 실행합니다.
 
 ```bash
 uv run python -m pipeline approve 실행번호 --by 이름 --reason "확인한 내용"

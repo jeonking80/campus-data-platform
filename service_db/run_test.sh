@@ -27,9 +27,14 @@ reader=$!
 for _ in $(seq 50); do   # 조회가 잠금을 잡을 때까지 기다린다
   [ "$(psql_as postgres -At -c "select count(*) from pg_locks where relation='svc.student_a'::regclass and mode='AccessShareLock'")" != 0 ] && break; sleep 0.1
 done
+next_xid() { psql_as postgres -At -c "select pg_snapshot_xmax(pg_current_snapshot())"; }
+xid="$(next_xid)"
 out="$(psql_as publisher -v VERBOSITY=sqlstate -c "select svc.reset_inactive_slot()" 2>&1 || true)"
 wait "$reader" || true
+used=$(( $(next_xid) - xid ))
 case "$out" in *55P03*) echo '통과: 잠금 시간 초과 (55P03)';; *) echo "실패: 55P03 기대, 실제 $out"; exit 1;; esac
+# 한 트랜잭션이 하위 트랜잭션을 64개보다 많이 쓰면 그동안 다른 조회가 느려진다
+[ "$used" -gt 0 ] && [ "$used" -lt 64 ] && echo "통과: 기다리는 동안 쓴 트랜잭션 번호가 64개보다 적음 = $used" || { echo "실패: 트랜잭션 번호 $used개"; exit 1; }
 # 앞 시험에서 슬롯 a에는 누리대 3,440명만 옮겨 두었다
 n="$(psql_as postgres -At -c "select count(*) from svc.student where slot='a'")"
 [ "$n" = 3440 ] && echo "통과: 비우지 못한 슬롯의 데이터 유지 = $n" || { echo "실패: 데이터 유지 $n"; exit 1; }

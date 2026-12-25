@@ -339,6 +339,7 @@ language sql stable security definer set search_path = '' as $$
 -- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
 -- 앱의 조회는 RLS 조건 때문에 두 슬롯의 파티션을 모두 잠근다. 여러 표를 쥔 채 기다리면 조회와 서로 기다리는 교착이 생겨 조회가 오류로 끝날 수 있다.
 -- 그래서 한 표라도 쓰는 중이면 쥔 것을 모두 놓고 다시 시도하며, 2초 안에 얻지 못하면 포기한다(55P03).
+-- 시도마다 하위 트랜잭션을 하나씩 쓴다. 한 트랜잭션에서 64개를 넘으면 다른 조회가 느려지므로 0.05초씩 쉰다(최대 약 40번).
 create function svc.reset_inactive_slot() returns text
 language plpgsql security definer set search_path = '' set lock_timeout = '2s' as $$
 declare st svc.published_state; target text; list text; deadline timestamptz := clock_timestamp() + interval '2 seconds';
@@ -357,7 +358,7 @@ begin
     exception when lock_not_available then
       if clock_timestamp() > deadline then raise; end if;
     end;
-    perform pg_sleep(0.02);
+    perform pg_sleep(0.05);
   end loop;
   execute 'truncate ' || list;
   return target;

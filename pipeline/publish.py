@@ -73,7 +73,7 @@ class Plan:
 
 def choose(ops, university_id, day):
     """({원천: 게시할 실행}, [실패한 원천]). 앞 원천이 실패해 시작하지 못한 원천은 실패로 적지 않는다.
-    산학협력은 그날 것이 거부돼도 게시를 막지 않고, 마지막으로 승인된 결과를 쓴다"""
+    산학협력은 그날 것이 거부돼도 게시를 막지 않고, 마지막으로 승인된 결과를 쓴다. 재처리가 끝나지 않았으면 옛 규칙의 결과이므로 막는다"""
     broken = {source for d, source in stale(ops, university_id) if d <= day}        # 재처리가 끝나지 않아 옛 결과가 섞여 있다
     runs, failed = {}, []
     for source, parents in DEPENDS.items():
@@ -85,7 +85,9 @@ def choose(ops, university_id, day):
             runs[source] = run
         else:
             failed.append(source)
-    if industry := ops.accepted(university_id, "INDUSTRY", before=day + timedelta(days=1)):
+    if "INDUSTRY" in broken and all(p in runs for p in DEPENDS["INDUSTRY"]):
+        failed.append("INDUSTRY")
+    elif industry := ops.accepted(university_id, "INDUSTRY", before=day + timedelta(days=1)):
         runs["INDUSTRY"] = industry
     return runs, failed
 
@@ -100,9 +102,9 @@ class Publisher:
         """{대학 코드: [실패한 원천]}. 빈 목록이면 새 기준일로 게시됐고, 아니면 직전 게시를 유지한다"""
         if self.clock.now() < midnight_after(day):
             raise PublishRefused("기준일이 아직 끝나지 않아 게시할 수 없습니다")
-        if not any(self.ops.last(u.id, "HAKSA", day) for u in self.univs):      # 학사는 언제나 처음 실행한다
-            raise PublishRefused(f"{day}에 수집한 기록이 없습니다")
         try:
+            if not any(self.ops.last(u.id, "HAKSA", day) for u in self.univs):      # 학사는 언제나 처음 실행한다
+                raise PublishRefused(f"{day}에 수집한 기록이 없습니다")
             return self._publish(day)
         except PublishRefused:
             raise
@@ -120,10 +122,7 @@ class Publisher:
                 for p in plans:
                     if not p.failed:
                         self.try_load(con, p, target)
-            if all(p.failed for p in plans):
-                self.finish(con, plans, day, None)
-            else:
-                self.complete(con, plans, day, target)
+            self.complete(con, plans, day, None if all(p.failed for p in plans) else target)
             return {p.univ.code: p.failed for p in plans}
 
     # ── 준비 ───────────────────────────────────────────────
@@ -241,11 +240,13 @@ class Publisher:
 
     # ── 전환 ───────────────────────────────────────────────
     def complete(self, con, plans, day, target):
+        """target이 없으면 새로 게시할 대학이 없는 것이다. 상태와 이력만 바꾼다"""
         try:
-            for p in plans:
-                if p.failed:
-                    self.carry(con, p.univ, target)
-            con.execute("select svc.analyze_inactive_slot()")
+            if target:
+                for p in plans:
+                    if p.failed:
+                        self.carry(con, p.univ, target)
+                con.execute("select svc.analyze_inactive_slot()")
             self.finish(con, plans, day, target)
         except Exception as e:
             # 전환하지 못했다. 옛 결과가 그대로 보이므로, 접속이 남아 있으면 갱신에 실패했다는 것은 알린다
@@ -253,8 +254,10 @@ class Publisher:
                 for p in plans:
                     if not p.failed:
                         p.fail(e)
-                with suppress(psycopg.Error):
-                    self.finish(con, plans, day, None)
+                    # 이력을 넣다가 실패한 것일 수 있으므로 상태를 먼저 따로 저장한다
+                    for save in (lambda: self.save_state(con, p, day, None), lambda: self.save_history(con, p, day)):
+                        with suppress(psycopg.Error), self.context(con, p.univ):
+                            save()
             raise
 
     def finish(self, con, plans, day, target):
