@@ -27,6 +27,7 @@ LIMITS = {
 }
 COUNTS = ("read", "loaded", "cause", "derived", "reread", "valid", "quarantined", "previous_valid", "previous_quarantined", "new_valid", "new_quarantined",
           "deleted_valid", "deleted_quarantined", "valid_to_quarantined", "quarantined_to_valid", "warnings")
+YEAR_COUNTS = ("read", "loaded", "cause", "derived", "reread")      # 취업 등록은 조사연도별로도 센다
 
 
 def reconcile(table, c, saved, previous):
@@ -40,6 +41,8 @@ def reconcile(table, c, saved, previous):
         "격리 상태": c["quarantined"] == c["previous_quarantined"] + c["new_quarantined"] + c["valid_to_quarantined"] - c["quarantined_to_valid"] - c["deleted_quarantined"],
         "유효 행과 키": c["valid_rows"] == c["valid"],
     }
+    if table == "EMPLOYMENT":
+        checks["조사연도별 합계"] = all(sum(y[n] for y in c["years"]) == c[n] for n in YEAR_COUNTS)
     if wrong := [name for name, ok in checks.items() if not ok]:
         raise Mismatch(f"{table}: {', '.join(wrong)} 대조가 맞지 않음")
 

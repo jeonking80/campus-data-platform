@@ -45,6 +45,7 @@ DETAIL = {
 }
 REFINED = {**{rule.table: SOURCE_OF[name] for name, rule in RULES.items()}, "graduate_outcome": "EMPLOYMENT"}
 HISTORY = ("run_id", "university_id", "source_code", "as_of_date", "status", "read_count", "valid_count", "quarantined_count", "reread_count", "started_at", "ended_at", "error_code")
+YEARS = ("run_id", "university_id", "survey_year", "read_count", "valid_count", "quarantined_count", "reread_count")
 QUARANTINE = ("run_id", "university_id", "source_table", "raw_run_id", "row_no", "source_record_id", "column_name", "reason_code", "is_derived")
 
 
@@ -296,6 +297,8 @@ class Publisher:
                  r["started_at"], r["finished_at"], r["failure"]) for r in plan.history]
         # 중단된 실행은 나중에 승인될 수 있다
         _insert(con, "pipeline_run", HISTORY, rows, "on conflict (run_id) do update set status = excluded.status")
+        years = [(r["run_id"], plan.univ.id, y["survey_year"], y["read"], y["loaded"], y["cause"] + y["derived"], y["reread"]) for r in plan.history for y in r["years"]]
+        _insert(con, "pipeline_year_count", YEARS, years, "on conflict do nothing")
         _insert(con, "quarantine_item", QUARANTINE, plan.quarantine, "on conflict do nothing")
         con.execute("delete from svc.pipeline_run where as_of_date <= %s", (day - KEEP,))
 

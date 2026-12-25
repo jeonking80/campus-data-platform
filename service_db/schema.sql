@@ -217,6 +217,13 @@ create table svc.pipeline_run (
     read_count is not null and valid_count is not null and quarantined_count is not null and reread_count is not null
     and read_count = valid_count + quarantined_count + reread_count))
 );
+create table svc.pipeline_year_count (                 -- 취업 등록의 조사연도별 건수. 합하면 pipeline_run의 건수와 같다
+  run_id text not null, university_id int not null, survey_year smallint,       -- NULL: 연도가 비었거나 잘못된 행
+  read_count int not null, valid_count int not null, quarantined_count int not null, reread_count int not null,
+  unique nulls not distinct (run_id, survey_year),
+  foreign key (run_id, university_id) references svc.pipeline_run (run_id, university_id) on delete cascade,
+  check (read_count = valid_count + quarantined_count + reread_count)
+);
 create table svc.quarantine_item (                     -- 원본 값은 저장하지 않는다
   run_id text not null, university_id int not null, source_table text not null,
   raw_run_id text not null, row_no int not null,       -- 행을 읽은 실행과 원본의 행 번호. 어제부터 격리 중인 행은 읽은 실행이 run_id보다 앞선다
@@ -243,7 +250,7 @@ begin
     execute format('create policy pub_write on %s for insert to publisher with check (university_id = (select svc.ctx_university())
                     and slot <> (select active_slot from svc.published_state))', r.t);
   end loop;
-  for r in select ('svc.'||n)::regclass as t from unnest(array['release','published_university','metric_value','pipeline_run','quarantine_item']) n loop
+  for r in select ('svc.'||n)::regclass as t from unnest(array['release','published_university','metric_value','pipeline_run','pipeline_year_count','quarantine_item']) n loop
     execute format('create policy pub_all on %s for all to publisher using (university_id = (select svc.ctx_university()))
                     with check (university_id = (select svc.ctx_university()))', r.t);
   end loop;
@@ -293,6 +300,8 @@ create policy app_read on svc.release for select to app_user using (
 create policy app_read on svc.published_university for select to app_user using (
   university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'DATA_OPERATOR');
 create policy app_read on svc.pipeline_run for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
+  or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
+create policy app_read on svc.pipeline_year_count for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
   or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
 create policy app_read on svc.quarantine_item for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
   or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
@@ -419,7 +428,7 @@ begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 �
   end loop;
 end $$;
 grant select on svc.published_state to app_user, publisher;
-grant select on svc.release, svc.published_university, svc.metric_value, svc.metric_progress, svc.pipeline_run, svc.quarantine_item to app_user;
-grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.quarantine_item to publisher;
+grant select on svc.release, svc.published_university, svc.metric_value, svc.metric_progress, svc.pipeline_run, svc.pipeline_year_count, svc.quarantine_item to app_user;
+grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.pipeline_year_count, svc.quarantine_item to publisher;
 grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;
 grant select, insert on svc.access_log to app_user;

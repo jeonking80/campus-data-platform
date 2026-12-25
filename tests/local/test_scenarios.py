@@ -82,6 +82,12 @@ class Stage:
     def shown(self, school):
         return self.sql("select as_of_date, last_attempt_status, last_failed_sources from svc.published_university join svc.release using (release_id) where release.university_id = %s", school.univ.id)[0]
 
+    def app(self, school, role, query):
+        """화면이 쓰는 계정으로 조회한다"""
+        with psycopg.connect(**{**self.login, "user": "app_user", "password": ENV["APP_USER_PASSWORD"]}) as con:
+            con.execute("select set_config('app.university_id', %s, true), set_config('app.role', %s, true)", (str(school.univ.id), role))
+            return con.execute(query).fetchall()
+
     def values(self, school):
         """화면에 보이는 지표. 게시 번호는 뺀다"""
         return self.sql("select to_jsonb(m) - 'release_id' from svc.metric_value m join svc.published_university p using (release_id) where m.university_id = %s order by 1", school.univ.id)
@@ -140,6 +146,10 @@ def test_scenario_1(stage):
     assert {u: employment(s, today) for u, s in stage.schools.items()} == want
     runs = stage.sql("select university_id, read_count, valid_count, quarantined_count, status from svc.pipeline_run where source_code = 'EMPLOYMENT' and as_of_date = %s order by 1", today)
     assert runs == [(1, 2163, 2160, 3, "ACCEPTED"), (2, 1442, 1440, 2, "ACCEPTED")]          # 이전 조사연도를 더한 건수
+    # PUB-35: 화면이 쓰는 계정으로 조사연도별로 읽는다
+    by_year = f"select survey_year, y.read_count, y.valid_count, y.quarantined_count, y.reread_count from svc.pipeline_year_count y join svc.pipeline_run r using (run_id) where as_of_date = '{today}' order by 1"
+    assert {u: stage.app(s, "UNIV_ADMIN", by_year) for u, s in stage.schools.items()} == {
+        u: [*((y, n, n, 0, 0) for y in (THIS_YEAR - 2, THIS_YEAR - 1)), (THIS_YEAR, n + bad, n, bad, 0)] for u, n, bad in (("GAON", 720, 3), ("NURI", 480, 2))}
     reasons = "select university_id, reason_code, count(*) from svc.quarantine_item join svc.pipeline_run using (run_id, university_id) where as_of_date = %s group by 1, 2 order by 1, 2"
     assert stage.sql(reasons, today) == [(1, "DUPLICATE_EXACT", 2), (1, "STUDENT_NOT_FOUND", 1), (2, "DUPLICATE_EXACT", 1), (2, "STUDENT_NOT_FOUND", 1)]
     # S1-3: 화면의 지표와 숨기기 전의 지표가 모두 어제와 같다
@@ -149,12 +159,15 @@ def test_scenario_1(stage):
     # S1-4: 원천을 읽지 않고 저장된 원본으로 한 번 더
     before = stage.each(lambda s: (s.runs(today), s.hashes(today)))
     shown = stage.sql("select release_id from svc.published_university order by 1")
+    for s in stage.schools.values():            # 원천을 읽으면 실패하도록 취업 파일을 없앤다
+        (s.inbox / s.univ.code / "employment" / "employment.csv").unlink()
     assert stage.each(lambda s: s.runner.reprocess(today)) == {u: {today: GOOD} for u in UNIVS} and stage.publish(today) == {u: [] for u in UNIVS}
     after = stage.each(lambda s: (s.runs(today), s.hashes(today)))
     assert all(after[u][1] == before[u][1] and not set(after[u][0].values()) & set(before[u][0].values()) for u in UNIVS)
     assert {u: employment(s, today) for u, s in stage.schools.items()} == want
     assert stage.each(lambda s: (stage.counts(s), stage.values(s), before_hiding(s, today))) == clean
     assert not set(shown) & set(stage.sql("select release_id from svc.published_university"))
+    assert stage.sql("select university_id, as_of_date from svc.release order by 1, 2") == [(n, d) for n in (1, 2) for d in (yesterday, today)]
 
 
 # ── 시나리오 2. 수집이 실패하면 실패했다고 보인다 ──────────────────────
@@ -181,14 +194,11 @@ def test_scenario_2(stage):
     assert stage.each(lambda s: s.runner.run_day(yesterday)) == {u: GOOD for u in UNIVS} and stage.publish(yesterday) == {u: [] for u in UNIVS}
     for s in stage.schools.values():            # PUB-01
         assert stage.counts(s) == answer(s, yesterday) and stage.shown(s) == (yesterday, "SUCCEEDED", []) and len(stage.values(s)) > 100
-    # 격리 목록의 건수가 검증 결과와 같다
-    runs = {r for s in stage.schools.values() for r in s.runs(yesterday).values()}
-    quarantined = sum(c["quarantined"] for r in runs for c in stage.ops.counts(r).values())
+    # 격리 목록의 행 수가 격리 영역과 같다
+    quarantined = sum(s.table("lake-quarantine", f"{source}/{t}", yesterday, source).num_rows for s in stage.schools.values() for source, tables in rules.ORDER.items() for t in tables)
     assert stage.sql("select count(*) from svc.quarantine_item") == [(quarantined,)] and quarantined > 0
     # 화면이 쓰는 계정으로도 읽힌다
-    with psycopg.connect(**{**stage.login, "user": "app_user", "password": ENV["APP_USER_PASSWORD"]}) as con:
-        con.execute("select set_config('app.university_id', '1', true), set_config('app.role', 'CAREER_STAFF', true)")
-        assert con.execute("select count(*) from svc.employment").fetchone()[0] == answer(gaon, yesterday)["employment"]
+    assert stage.app(gaon, "CAREER_STAFF", "select count(*) from svc.employment") == [(answer(gaon, yesterday)["employment"],)]
 
     # S2-1, S2-2, PUB-03: 누리대의 LMS만 멈춘 채 실행한다
     before = stage.counts(nuri), stage.values(nuri)
@@ -201,6 +211,9 @@ def test_scenario_2(stage):
     assert stage.publish(today) == {"GAON": [], "NURI": ["LMS"]}
     assert stage.counts(gaon) == answer(gaon, today) != answer(gaon, yesterday) and stage.shown(gaon) == (today, "SUCCEEDED", [])
     assert (stage.counts(nuri), stage.values(nuri)) == before and stage.shown(nuri) == (yesterday, "FAILED", ["LMS"])
+    status = "select as_of_date, last_attempt_as_of, last_attempt_status, last_failed_sources from svc.published_university join svc.release using (release_id, university_id)"
+    seen = {s: (stage.app(s, "CAREER_STAFF", status), stage.app(s, "CAREER_STAFF", "select count(*) from svc.employment")) for s in (gaon, nuri)}
+    assert seen == {gaon: ([(today, today, "SUCCEEDED", [])], [(answer(gaon, today)["employment"],)]), nuri: ([(yesterday, today, "FAILED", ["LMS"])], [(answer(nuri, yesterday)["employment"],)])}
 
     # S2-3: LMS를 복구하고 누리대의 오늘만 다시 실행한다. 이미 승인된 원천은 다시 읽지 않는다
     kept = stage.counts(gaon), stage.values(gaon), gaon.runs(today)
@@ -226,11 +239,14 @@ def size(stage):
     stage.sql(f"insert into svc.metric_value (release_id, {columns}) select new, {columns.replace('university_id', 'm.university_id')} from past join svc.metric_value m on m.release_id = old")
     stage.sql("""insert into svc.pipeline_run select n||'-'||run_id, p.university_id, source_code, as_of, status, read_count, valid_count, quarantined_count, reread_count, started_at, ended_at, error_code
                  from past join svc.published_university p using (university_id) join svc.pipeline_run r on r.university_id = past.university_id and r.as_of_date = p.last_attempt_as_of where n <= 90""")
+    stage.sql("""insert into svc.pipeline_year_count select n||'-'||run_id, y.university_id, survey_year, y.read_count, y.valid_count, y.quarantined_count, y.reread_count
+                 from past join svc.published_university p using (university_id) join svc.pipeline_run r on r.university_id = past.university_id and r.as_of_date = p.last_attempt_as_of
+                 join svc.pipeline_year_count y using (run_id) where n <= 90""")
     stage.sql("""insert into svc.quarantine_item select n||'-'||run_id, q.university_id, source_table, raw_run_id, row_no, source_record_id, column_name, reason_code, is_derived
                  from past join svc.published_university p using (university_id) join svc.pipeline_run r on r.university_id = past.university_id and r.as_of_date = p.last_attempt_as_of
                  join svc.quarantine_item q using (run_id) where n <= 90""")
     stage.sql("drop table past")
-    tables = stage.sql("""select relname, pg_total_relation_size(oid) from pg_class where relnamespace = 'svc'::regnamespace and relname in ('release', 'metric_value', 'pipeline_run', 'quarantine_item') order by 1""")
+    tables = stage.sql("""select relname, pg_total_relation_size(oid) from pg_class where relnamespace = 'svc'::regnamespace and relname in ('release', 'metric_value', 'pipeline_run', 'pipeline_year_count', 'quarantine_item') order by 1""")
     rows = [(t, stage.sql(f"select count(*) from svc.{t}")[0][0]) for t, _ in tables]
     (total,), = stage.sql("select pg_database_size(current_database())")
     print("\n크기(MB):", {k: round(v / 2**20, 1) for k, v in slots + tables}, "전체", round(total / 2**20, 1), "행 수:", dict(rows), "상세:", stage.counts(stage.schools["GAON"]), stage.counts(stage.schools["NURI"]))

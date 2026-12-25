@@ -9,7 +9,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from . import settings
-from .gate import COUNTS
+from .gate import COUNTS, YEAR_COUNTS
 from .sources import SOURCES
 
 NAME = "pipeline_ops"
@@ -103,12 +103,14 @@ class Ops:
 
     def save_result(self, run_id, tables, **values):
         """검증 결과와 표마다 센 건수를 함께 남긴다. 그사이 중단된 실행이면 아무것도 남기지 않는다"""
-        names = ("run_id", "table_name", *COUNTS, "quarantine_digest")
-        query = sql.SQL("insert into pipeline_table_count ({}) values ({})").format(
-            sql.SQL(", ").join(map(sql.Identifier, names)), sql.SQL(", ").join(sql.Placeholder() * len(names)))
+        def insert(table, names):
+            return sql.SQL("insert into {} ({}) values ({})").format(
+                sql.Identifier(table), sql.SQL(", ").join(map(sql.Identifier, names)), sql.SQL(", ").join(sql.Placeholder() * len(names)))
+        names, by_year = ("run_id", "table_name", *COUNTS, "quarantine_digest"), ("run_id", "survey_year", *YEAR_COUNTS)
         with self._connect() as con, con.transaction(), con.cursor() as cur:
             self._update(con, run_id, values)
-            cur.executemany(query, [(run_id, table, *(c[n] for n in names[2:])) for table, c in tables.items()])
+            cur.executemany(insert("pipeline_table_count", names), [(run_id, table, *(c[n] for n in names[2:])) for table, c in tables.items()])
+            cur.executemany(insert("pipeline_year_count", by_year), [(run_id, *(y[n] for n in by_year[1:])) for c in tables.values() for y in c.get("years", ())])
 
     def counts(self, run_id):
         with self._connect() as con:
@@ -160,10 +162,12 @@ class Ops:
                                   where university_id = %s and status = 'ACCEPTED' order by as_of, source, seq desc""", (university_id,)).fetchall()
 
     def history(self, university_id, after, until):
-        """after 뒤부터 until까지 끝난 실행과 표를 합친 건수. 실행한 순서. 검증까지 가지 못한 실행의 건수는 비어 있다"""
+        """after 뒤부터 until까지 끝난 실행과 표를 합친 건수. 실행한 순서. 검증까지 가지 못한 실행의 건수는 비어 있다.
+        years는 취업 등록의 조사연도별 건수. 이 기록이 생기기 전의 실행에는 없다"""
         with self._connect() as con:
             return con.execute("""select r.run_id, r.source, r.as_of, r.status, r.failure, r.started_at, r.finished_at, sum(c.read)::int read_count, sum(c.loaded)::int loaded_count,
-                                    sum(c.cause + c.derived)::int quarantined_count, sum(c.reread)::int reread_count
+                                    sum(c.cause + c.derived)::int quarantined_count, sum(c.reread)::int reread_count,
+                                    (select coalesce(jsonb_agg(y), '[]') from pipeline_year_count y where y.run_id = r.run_id) years
                                   from pipeline_run r left join pipeline_table_count c using (run_id)
                                   where university_id = %s and as_of > %s and as_of <= %s and status <> 'RUNNING' group by r.run_id order by r.seq""",
                                (university_id, after, until)).fetchall()

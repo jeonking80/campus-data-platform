@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from campus import OUTCOME, Campus
 from harness import admin_login
 from pipeline import metrics, ops, rules, service_db, settings
+from pipeline.gate import YEAR_COUNTS
 from pipeline.publish import DETAIL, Publisher
 from pipeline.runner import DEPENDS, Clock
 from pipeline.sources import KST, midnight_after
@@ -88,6 +89,9 @@ class School(Campus):
                     good, bad = len(self.rows[rules.RULES[table].table]), len(self.bad.get(table, []))
                     counts[table] = {**dict.fromkeys((*ops.COUNTS,), 0), "read": good + bad, "loaded": good, "cause": bad, "valid": good, "new_valid": good,
                                      "quarantined": bad, "new_quarantined": bad, "quarantine_digest": "0"}
+                if source == "EMPLOYMENT":      # 유효한 행은 모두 올해, 격리된 행은 연도를 알 수 없는 것으로 본다
+                    c, zero = counts["EMPLOYMENT"], dict.fromkeys(YEAR_COUNTS, 0)
+                    c["years"] = [{**zero, "survey_year": 2026, "read": c["loaded"], "loaded": c["loaded"]}] + [{**zero, "survey_year": None, "read": c["cause"], "cause": c["cause"]}] * (c["cause"] > 0)
                 records.save_result(run, counts, collected_at=now, graduate_quarantined=0 if source == "HAKSA" else None, blocked_reason="기준 초과" if status == "BLOCKED" else None)
                 records.update(run, status=status, finished_at=now, **values)
         return runs

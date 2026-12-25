@@ -266,8 +266,8 @@ class Refinery:
         def rows_where(condition):
             return F.coalesce(F.sum(F.when(condition, 1)), F.lit(0))
 
-        sums = {"loaded": new & good, "cause": new & ~good & ~derived, "derived": new & derived, "reread": F.col("origin") == REREAD,
-                "warnings": F.col("warning").isNotNull(), "valid_rows": good}
+        collected = {"loaded": new & good, "cause": new & ~good & ~derived, "derived": new & derived, "reread": F.col("origin") == REREAD}
+        sums = {**collected, "warnings": F.col("warning").isNotNull(), "valid_rows": good}
         sums = {n: rows_where(c) for n, c in sums.items()}
         bad = F.xxhash64(F.coalesce("row_key", F.col("row_no").cast("string")), "reason", "column")
         sums["quarantine_digest"] = F.coalesce(F.sum(F.when(~good, bad).cast("decimal(38,0)")), F.lit(0)).cast("string")
@@ -290,7 +290,13 @@ class Refinery:
                  "deleted_valid": gone & (was == VALID), "deleted_quarantined": gone & (was == QUARANTINED),
                  "valid_to_quarantined": (was == VALID) & (now == QUARANTINED), "quarantined_to_valid": (was == QUARANTINED) & (now == VALID)}
         moved = moves.agg(*[rows_where(c).alias(n) for n, c in cases.items()])
-        return {"read": read, **result.first().asDict(), **moved.first().asDict()}
+        found = {"read": read, **result.first().asDict(), **moved.first().asDict()}
+        if name == "EMPLOYMENT":
+            # 조사연도가 비었거나 잘못된 행은 연도를 비워 한데 모은다. 그래야 합계가 전체 건수와 맞는다
+            year = F.when(~F.expr("exists(errors, e -> e.column <=> 'survey_year')"), F.col("v.survey_year"))
+            parts = {"read": F.col("origin") != CARRIED, **collected}
+            found["years"] = [r.asDict() for r in rows.groupBy(year.alias("survey_year")).agg(*[rows_where(c).alias(n) for n, c in parts.items()]).collect()]
+        return found
 
 
 def main(spark, lake, secret, requests):

@@ -1,9 +1,9 @@
-"""정제 결과를 실행 기록에 연결하는 부분 (VAL-50, 51). 정제 작업은 정해 둔 건수를 돌려주는 대역을 쓴다."""
+"""정제 결과를 실행 기록에 연결하는 부분 (VAL-50, 51, 55). 정제 작업은 정해 둔 건수를 돌려주는 대역을 쓴다."""
 import os
 import sys
 import time
 from contextlib import suppress
-from datetime import date
+from datetime import date, timedelta
 
 import psycopg
 import pytest
@@ -32,9 +32,12 @@ class FakeEngine:
         for t in ORDER[q["source"]]:
             n = self.world.saved[t]
             previous = self.world.ops.counts(q["previous"]["run_id"])[t] if q["previous"] else {"valid": 0, "quarantined": 0}
-            tables[t] = {"read": n, "loaded": n, "cause": 0, "derived": 0, "reread": 0, "valid": n, "valid_rows": n, "quarantined": 0, "previous_valid": previous["valid"],
+            collected = {"read": n, "loaded": n, "cause": 0, "derived": 0, "reread": 0}
+            tables[t] = {**collected, "valid": n, "valid_rows": n, "quarantined": 0, "previous_valid": previous["valid"],
                          "previous_quarantined": previous["quarantined"], "new_valid": n, "new_quarantined": 0, "deleted_valid": previous["valid"],
                          "deleted_quarantined": previous["quarantined"], "valid_to_quarantined": 0, "quarantined_to_valid": 0, "warnings": 0, "quarantine_digest": "0", **self.change.get(t, {})}
+            if t == "EMPLOYMENT":
+                tables[t].setdefault("years", [{"survey_year": 2026, **{k: tables[t][k] for k in collected}}])
         return [{"run_id": q["run_id"], "tables": tables, "graduate_quarantined": 7}]
 
 
@@ -128,6 +131,27 @@ def test_val51_mismatch_cannot_be_approved(linked, pg):
         for wrong in ("approved_by = '운영자'", "blocked_reason = '기준 초과'", "blocked_reason = '기준 초과', approved_by = '운영자', approved_reason = ' ', approved_at = now()"):
             with pytest.raises(psycopg.errors.CheckViolation):
                 con.execute(f"update pipeline_run set {wrong} where run_id = %s", (good,))
+
+
+def test_val55_counts_by_survey_year(linked, pg):
+    """조사연도별 건수를 저장한다. 연도를 알 수 없는 행도 한 행이다. 합계가 맞지 않으면 아무것도 남기지 않는다"""
+    n = len(ROWS)
+    empty = {"cause": 0, "derived": 0, "reread": 0}
+    years = [{"survey_year": 2026, **empty, "read": n - 1, "loaded": n - 1}, {"survey_year": None, **empty, "read": 1, "loaded": 1}]
+    linked.engine.change = {"EMPLOYMENT": {"years": years}}
+    assert linked.runner.run_day(DAY)["EMPLOYMENT"] == "ACCEPTED"
+    history = {r["source"]: r["years"] for r in linked.ops.history(1, DAY - timedelta(days=1), DAY)}
+    run = linked.last("EMPLOYMENT")["run_id"]
+    assert sorted(history.pop("EMPLOYMENT"), key=str) == sorted(({"run_id": run, **y} for y in years), key=str) and set(map(str, history.values())) == {"[]"}
+    with psycopg.connect(**pg["ops"], autocommit=True) as con:      # 연도를 알 수 없는 행이 둘로 나뉘거나, 건수가 어긋난 채로 저장되지 않는다
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            con.execute("insert into pipeline_year_count values (%s, null, 0, 0, 0, 0, 0)", (run,))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            con.execute("update pipeline_year_count set loaded = loaded + 1 where run_id = %s", (run,))
+    linked.engine.change = {"EMPLOYMENT": {"years": years[:1]}}
+    assert linked.runner.run_day(DAY, recollect=["EMPLOYMENT"])["EMPLOYMENT"] == "FAILED"
+    assert linked.last("EMPLOYMENT")["failure_detail"] == "EMPLOYMENT: 조사연도별 합계 대조가 맞지 않음"
+    assert [r["years"] for r in linked.ops.history(1, DAY - timedelta(days=1), DAY)][-1] == []
 
 
 def test_refine_failure_is_recorded(linked):

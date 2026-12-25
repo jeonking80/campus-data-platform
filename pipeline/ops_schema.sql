@@ -57,3 +57,11 @@ create table if not exists pipeline_table_count (
 );
 -- 격리된 행과 사유의 요약. 승인을 이어받을 때 건수뿐 아니라 같은 행이 같은 사유로 격리됐는지 비교한다
 alter table pipeline_table_count add column if not exists quarantine_digest text;
+-- 취업 등록 파일에는 여러 조사연도가 함께 들어 있어 연도별로도 센다. 연도를 알 수 없는 행은 연도를 비운 한 행에 모은다
+create table if not exists pipeline_year_count (
+  run_id text not null references pipeline_run on delete cascade,
+  survey_year int,
+  read int not null, loaded int not null, cause int not null, derived int not null, reread int not null,
+  unique nulls not distinct (run_id, survey_year),
+  check (read = loaded + cause + derived + reread)
+);

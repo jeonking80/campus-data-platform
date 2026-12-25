@@ -111,6 +111,29 @@ def test_val33_quarantine_has_no_raw_values(world):
     assert counts["HAKSA_GRADE"] == (62, 60, 2) and counts["LMS"] == (2, 2, 0)
 
 
+def test_pub35_counts_by_survey_year(world):
+    """취업 등록의 조사연도별 건수가 서비스 DB까지 온다. 합하면 실행 이력의 건수와 같다"""
+    gaon, nuri = world.schools.values()
+    gaon.bad = {"EMPLOYMENT": [{"origin": "INPUT", "row_key": None, "row_no": n, "reason_code": "REQUIRED_MISSING", "column_name": "survey_year", "is_derived": False, "other_reasons": [], "raw": "{}"} for n in (901, 902)]}
+    run, other = gaon.save(ONE)["EMPLOYMENT"], nuri.save(ONE)["EMPLOYMENT"]
+    good = len(gaon.rows["employment"])
+    query = "select university_id u, run_id, survey_year y, read_count r, valid_count v, quarantined_count q, reread_count d from svc.pipeline_year_count order by 1, 3 nulls last"
+    want = [(1, run, 2026, good, good, 0, 0), (1, run, None, 2, 0, 2, 0), (2, other, 2026, good, good, 0, 0)]
+    for _ in range(2):                          # 다시 게시해도 늘지 않는다
+        assert world.publish(ONE) == BOTH and [tuple(r.values()) for r in world.sql(query)] == want
+    differ = """select r.run_id from svc.pipeline_run r left join svc.pipeline_year_count y using (run_id) where source_code = 'EMPLOYMENT'
+                group by r.run_id having (sum(y.read_count), sum(y.valid_count), sum(y.quarantined_count)) is distinct from (r.read_count, r.valid_count, r.quarantined_count)"""
+    assert world.sql(differ) == []
+    # 90일이 지난 실행의 건수는 이력과 함께 지워지고, 그 전에 만든 실행처럼 연도별 기록이 없어도 게시된다
+    with psycopg.connect(**world.ops.login, autocommit=True) as con:
+        con.execute("delete from pipeline_year_count")
+    later = ONE + timedelta(days=90)
+    world.save(later)
+    with psycopg.connect(**world.ops.login, autocommit=True) as con:
+        con.execute("delete from pipeline_year_count")
+    assert world.publish(later) == BOTH and world.sql(query) == []
+
+
 # ── 실패한 대학 ─────────────────────────────────────────
 @pytest.mark.parametrize("source", ("HAKSA", "LMS", "EMPLOYMENT"))
 def test_pub03_failed_university_keeps_yesterday(published, source):

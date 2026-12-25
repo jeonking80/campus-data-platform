@@ -4,6 +4,7 @@ from collections import Counter
 import pytest
 
 from lab import Lab, activity, company, grade, haksa, intern, job, student
+from pipeline.gate import YEAR_COUNTS
 
 NO = {f"VAL-{n:02}": f"20220100{n:02}" for n in range(1, 22)}       # 오류마다 다른 학생
 STUDY = {"outcome_code": "X01", "company_name": None, "work_sido": None, "employed_on": None}
@@ -80,6 +81,20 @@ def test_val10_conflict_is_one_key(world):
     assert (c["cause"], c["derived"]) == (sum(n for r, n in reasons.items() if r and r != "PARENT_QUARANTINED"), 1)
     # VAL-02, 04, 05, 09, 10, 11, 12, 14, 16
     assert c["quarantined"] == 9
+
+
+def test_val56_counts_by_survey_year(world):
+    """조사연도별 건수. 연도가 비었거나 형식이나 범위가 틀린 행은 연도 없이 한데 모인다. 합하면 전체와 같다"""
+    a, b, c, d, e, f = list(NO.values())[:6]
+    rows = [job(1, a), job(1, a), job(2, b, outcome_code="Z99"), job(3, c, survey_year="2025"), job(4, NO["VAL-16"], survey_year="2025"),
+            job(5, d, survey_year=None), job(6, e, survey_year="26년"), job(7, f, survey_year="99999"), job(8, "2022999999", survey_year="1026", outcome_code="Z99")]
+    run = world.branch("HAKSA").run("EMPLOYMENT", EMPLOYMENT=rows)
+    found = run.counts["EMPLOYMENT"]
+    assert sorted(((y["survey_year"], *(y[n] for n in YEAR_COUNTS)) for y in found["years"]), key=str) == [(2025, 2, 1, 0, 1, 0), (2026, 3, 1, 2, 0, 0), (None, 4, 0, 4, 0, 0)]
+    assert tuple(found[n] for n in YEAR_COUNTS) == (9, 2, 6, 1, 0)
+    # 표본 전체에서도 합계가 맞고, 다른 표는 연도별로 세지 않는다
+    every = world.employment.counts["EMPLOYMENT"]
+    assert all(sum(y[n] for y in every["years"]) == every[n] for n in YEAR_COUNTS) and "years" not in world.haksa.counts["STUDENT"]
 
 
 def test_val13_warning(world):

@@ -1,15 +1,16 @@
-"""대조와 중단 기준의 경계 (VAL-40~49, 51, 53, 54). 건수만으로 판단한다"""
+"""대조와 중단 기준의 경계 (VAL-40~49, 51, 53~55). 건수만으로 판단한다"""
 import pytest
 
 from pipeline import rules
-from pipeline.gate import LIMITS, Mismatch, blocked, reconcile
+from pipeline.gate import LIMITS, YEAR_COUNTS, Mismatch, blocked, reconcile
 from pipeline.sources import SOURCES
 
 
 def counts(fresh, cause, derived=0, reread=0, before=0, valid=None, **values):
     loaded = fresh - cause - derived
     valid = loaded if valid is None else valid
-    return {"read": fresh + reread, "loaded": loaded, "cause": cause, "derived": derived, "reread": reread, "valid": valid, "valid_rows": valid,
+    collected = {"read": fresh + reread, "loaded": loaded, "cause": cause, "derived": derived, "reread": reread}
+    return {**collected, "years": [{"survey_year": 2026, **collected}], "valid": valid, "valid_rows": valid,
             "quarantined": cause + derived, "previous_valid": before, "previous_quarantined": 0, "new_valid": valid, "new_quarantined": cause + derived,
             "deleted_valid": before, "deleted_quarantined": 0, "valid_to_quarantined": 0, "quarantined_to_valid": 0, "warnings": 0, **values}
 
@@ -59,6 +60,19 @@ def test_val51_mismatch(change, name):
     reconcile("EMPLOYMENT", good, 200, PREVIOUS)
     with pytest.raises(Mismatch, match=name):
         reconcile("EMPLOYMENT", {**good, **change}, 200, PREVIOUS)
+
+
+@pytest.mark.parametrize("name", YEAR_COUNTS)
+def test_val55_years_do_not_add_up(name):
+    """조사연도별 건수의 합이 전체와 다르면 어느 해의 행을 잃어버렸거나 두 번 센 것이다"""
+    good = counts(200, 10, 5, reread=3, before=100)
+    (all_years,) = good["years"]
+    parts = [{**all_years, "survey_year": None, **{n: 1 for n in YEAR_COUNTS}}, {**all_years, **{n: all_years[n] - 1 for n in YEAR_COUNTS}}]
+    reconcile("EMPLOYMENT", {**good, "years": parts}, 203, PREVIOUS)
+    parts[1][name] -= 1
+    with pytest.raises(Mismatch, match="조사연도별 합계"):
+        reconcile("EMPLOYMENT", {**good, "years": parts}, 203, PREVIOUS)
+    reconcile("GRADE", {**good, "years": parts}, 203, PREVIOUS)        # 취업 등록만 연도별로 센다
 
 
 def test_every_table_has_rules_and_limits():

@@ -148,6 +148,10 @@ begin;
   select t.fails('값이 없는 정상 지표 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,status) values ('r1-gaon',1,'M9',1,2026,'PROVISIONAL','OK')$q$, '23514');
   select t.fails('숨긴 지표에 숫자 저장 거부', $q$insert into svc.metric_value(release_id,university_id,metric_code,formula_version,ref_year,period_state,department_key,status,denominator) values ('r1-gaon',1,'EMP_RATE',1,2026,'PROVISIONAL','D3','SUPPRESSED',3)$q$, '23514');
   insert into svc.pipeline_run values ('run1',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,5,0,now(),now(),null);
+  insert into svc.pipeline_year_count values ('run1',1,2026,723,720,3,0), ('run1',1,null,2,0,2,0);
+  select t.fails('대조가 맞지 않는 연도별 건수 거부', $q$insert into svc.pipeline_year_count values ('run1',1,2025,723,720,2,0)$q$, '23514');
+  select t.fails('같은 연도의 건수를 두 번 저장 거부', $q$insert into svc.pipeline_year_count values ('run1',1,2026,0,0,0,0)$q$, '23505');
+  select t.fails('연도를 알 수 없는 건수를 두 번 저장 거부', $q$insert into svc.pipeline_year_count values ('run1',1,null,0,0,0,0)$q$, '23505');
   select t.fails('대조가 맞지 않는 승인 거부', $q$insert into svc.pipeline_run values ('run2',1,'EMPLOYMENT','2026-12-23','ACCEPTED',725,720,4,0,now(),now(),null)$q$, '23514');
   -- 건수가 하나라도 비면 비교 결과가 NULL이 되어 제약을 통과할 수 있으므로 열마다 확인한다
   select t.fails('건수가 빈 승인 거부: ' || c.name, format($q$insert into svc.pipeline_run values ('run3',1,'EMPLOYMENT','2026-12-23','ACCEPTED',%s,now(),now(),null)$q$, c.counts), '23514')
@@ -171,6 +175,7 @@ begin; select t.ctx(1,null,null) \g /dev/null
   select t.ctx(2,null,null) \g /dev/null
   select t.fails('다른 대학의 게시 참조 거부(외래키)', $q$update svc.published_university set release_id='r1-gaon'$q$, '23503');
   select t.fails('다른 대학의 실행에 격리 기록 거부(외래키)', $q$insert into svc.quarantine_item values ('run1',2,'EMPLOYMENT','run1',9,null,null,'X')$q$, '23503');
+  select t.fails('다른 대학의 실행에 연도별 건수 기록 거부(외래키)', $q$insert into svc.pipeline_year_count values ('run1',2,2025,0,0,0,0)$q$, '23503');
   select t.fails('실패 원천 없는 실패 상태 거부', $q$update svc.published_university set last_attempt_status='FAILED'$q$, '23514');
 commit;
 
@@ -202,10 +207,10 @@ reset role;
 set role app_user;
 do $$ declare n text; c bigint; begin
   foreach n in array array['department','professor','student','student_scope','advisor_assignment','student_pii','grade_record','grade_score','lms_enrollment','employment','company','internship','program_participation',
-    'release','published_university','metric_value','pipeline_run','quarantine_item','university','sso_config','user_account','access_log'] loop
+    'release','published_university','metric_value','pipeline_run','pipeline_year_count','quarantine_item','university','sso_config','user_account','access_log'] loop
     execute format('select count(*) from svc.%I', n) into c;
     if c <> 0 then raise exception '실패: 문맥 없이 %에서 % 행 노출', n, c; end if;
-  end loop; raise notice '통과: 문맥 없이 22개 테이블 모두 0행';
+  end loop; raise notice '통과: 문맥 없이 23개 테이블 모두 0행';
 end $$;
 select t.eq('로그인 조회는 정확히 1명', (select count(*) from svc.auth_lookup('https://idp.example/gaon','stu')), 1);
 select t.eq('다른 발급자의 같은 subject는 0명', (select count(*) from svc.auth_lookup('https://idp.example/nuri','stu')), 0);
@@ -264,10 +269,11 @@ begin; select t.ctx(null,7,'PLATFORM_ADMIN') \g /dev/null
   select t.fails('플랫폼 관리자의 플랫폼 관리자 생성 거부', $q$insert into svc.user_account(issuer,subject,role) values ('https://idp.example/platform','x','PLATFORM_ADMIN')$q$, '42501');
 rollback;
 begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
-  select t.eq('데이터 운영자: 실행 이력', (select count(*) from svc.pipeline_run), 1), t.eq('데이터 운영자: 개인정보', (select count(*) from svc.student_pii), 0),
+  select t.eq('데이터 운영자: 실행 이력', (select count(*) from svc.pipeline_run), 1), t.eq('데이터 운영자: 조사연도별 건수', (select count(*) from svc.pipeline_year_count), 2), t.eq('데이터 운영자: 개인정보', (select count(*) from svc.student_pii), 0),
          t.eq('데이터 운영자: 학생', (select count(*) from svc.student), 0) \g /dev/null
 commit;
 begin; select t.ctx(2,3,'CAREER_STAFF') \g /dev/null
+  select t.eq('취업지원에게 조사연도별 건수는 0건', (select count(*) from svc.pipeline_year_count), 0);
   select t.eq('누리대 취업지원: 졸업자와 4학년', (select count(*) from svc.student), 1440+500), t.eq('누리대에서 가온대 학생', (select count(*) from svc.student where university_id=1), 0) \g /dev/null
 commit;
 select t.eq('연결 재사용 후 문맥 없음', (select count(*) from svc.student), 0);
@@ -280,8 +286,10 @@ begin; select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
   select t.fails('열람 기록 삭제 거부', 'delete from svc.access_log', '42501');
 commit;
 begin; select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
+  select t.eq('대학 관리자는 조사연도별 건수 조회', (select count(*) from svc.pipeline_year_count), 2);
   select t.eq('대학 관리자는 열람 기록 조회', (select count(*) from svc.access_log), 1); commit;
 begin; select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
+  select t.eq('다른 대학 관리자에게 조사연도별 건수는 0건', (select count(*) from svc.pipeline_year_count), 0);
   select t.eq('다른 대학 관리자의 열람 기록 조회', (select count(*) from svc.access_log), 0); commit;
 begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
   select t.eq('데이터 운영자의 열람 기록 조회', (select count(*) from svc.access_log), 0); commit;
