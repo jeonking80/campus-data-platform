@@ -195,6 +195,22 @@ uv run python -m pipeline upload
 uv run pytest tests/local/test_neon.py -s
 ```
 
+### 화면을 Vercel에 배포하기
+
+`main`에 올리면 Vercel이 `web` 폴더를 배포합니다. 처음 한 번 이 저장소를 연결한 Vercel 프로젝트를 만들어 Root Directory를 `web`으로 정하고, Production 환경 변수를 넣습니다. 함수의 위치(Neon과 같은 싱가포르)는 `web/vercel.json`에 있습니다.
+
+| 이름 | 값 |
+|---|---|
+| `DATABASE_URL` | `app_user`의 접속 주소. 비밀번호는 `.env`의 `NEON_APP_USER_PASSWORD`, 호스트는 풀링 주소(`-pooler`가 있는 것), 끝에 `?sslmode=verify-full` |
+| `SESSION_SECRET` | 새로 만든 32자 이상의 무작위 값. 로컬과 다른 값을 씀 |
+| `DEMO_LOGIN` | `1` |
+
+배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다.
+
+```bash
+DEMO_URL=https://campus-data-platform-lac.vercel.app npm --prefix web test -- -c public.config.ts
+```
+
 ### 검증 규칙 시험하기
 
 검증 규칙은 작은 표본으로 시험합니다. Java 17과 시험용 PostgreSQL(로컬에서는 위의 `service-db`)이 필요합니다. 전체 데이터는 `tests/local`에서 Glue 이미지로 확인합니다.
