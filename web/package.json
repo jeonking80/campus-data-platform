@@ -12,6 +12,7 @@
     "test": "playwright test"
   },
   "dependencies": {
+    "@vercel/functions": "4.0.8",
     "next": "16.5.3",
     "pg": "8.23.1",
     "react": "19.3.1",
