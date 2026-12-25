@@ -5,8 +5,15 @@ const PLACES = ['가온대학교', '누리대학교']
 const STAFF = ['대학 관리자', '취업지원 담당자', '사업단 담당자']
 const ACCOUNTS = [...PLACES.flatMap((p) => STAFF.map((s) => `${p} ${s}`)), '플랫폼 데이터 운영자']
 
+/** 공개 주소는 사람이 보는 속도로 연다. 막혔으면 화면의 차이로 보지 않고 바로 알린다 */
+async function open(page: Page, url: string) {
+  if (!url.startsWith(LOCAL)) await page.waitForTimeout(2000)
+  const answer = await page.goto(url)
+  if (answer?.headers()['x-vercel-mitigated']) throw new Error('Vercel이 자동 접속으로 보고 막았습니다. 몇 분 뒤에 다시 실행하세요')
+}
+
 async function login(page: Page, name: string, base = '') {
-  await page.goto(`${base}/login`)
+  await open(page, `${base}/login`)
   await page.getByRole('button', { name, exact: true }).click()
   await page.waitForURL(/dashboard|operations/)
 }
@@ -17,7 +24,7 @@ async function read(page: Page) {
   const next = [new URL(page.url()).pathname]
   for (let path = next.shift(); path; path = next.shift()) {
     if (seen.has(path)) continue
-    await page.goto(new URL(path, page.url()).href)
+    await open(page, new URL(path, page.url()).href)
     await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
     seen.set(path, await page.locator('body').innerText())
     const links = await page.locator('a[href^="/"], a[href^="?"]').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).pathname + (a as HTMLAnchorElement).search))
@@ -49,18 +56,22 @@ async function session(browser: Browser, name: string): Promise<APIRequestContex
 
 test('NEO-02 풀러가 접속을 나눠 써도 다른 대학의 값이 보이지 않는다', async ({ browser }) => {
   const users = await Promise.all(PLACES.map((p) => session(browser, `${p} 대학 관리자`)))
-  const pages = await Promise.all(Array.from({ length: 80 }, async (_, i) => (await users[i % 2]!.get(i % 4 < 2 ? '/dashboard' : '/operations')).text()))
-  pages.forEach((html, i) => {
-    expect(html).toContain(PLACES[i % 2])
-    expect(html).not.toContain(PLACES[1 - (i % 2)])
-  })
+  for (let round = 0; round < 4; round++) {
+    const pages = await Promise.all(Array.from({ length: 6 }, async (_, i) => (await users[i % 2]!.get(i % 4 < 2 ? '/dashboard' : '/operations')).text()))
+    pages.forEach((html, i) => {
+      expect(html).toContain(PLACES[i % 2])
+      expect(html).not.toContain(PLACES[1 - (i % 2)])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+  }
 })
 
 test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 않으면 볼 수 없다', async ({ page, request }) => {
   const bodies: Promise<string>[] = []
   page.on('requestfinished', (r) => bodies.push(r.response().then(async (a) => JSON.stringify(a?.headers()) + (await a?.text().catch(() => '')))))
   await login(page, '가온대학교 대학 관리자')
-  await page.goto('/operations', { waitUntil: 'networkidle' })
+  await open(page, '/operations')
+  await page.waitForLoadState('networkidle')
   const received = (await Promise.all(bodies)).join()
   expect(received).toContain('격리 사유')
   for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'auth_lookup']) expect(received.includes(secret), secret).toBe(false)
