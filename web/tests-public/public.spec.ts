@@ -18,7 +18,7 @@ async function login(page: Page, name: string, base = '') {
   // 오류 화면은 서버가 실패해도, 요청이 도중에 끊겨도 나온다. 어느 쪽인지 알 수 있게 실패한 요청을 적는다
   const failed: string[] = []
   page.on('requestfailed', (r) => failed.push(`${r.method()} ${r.url()} 끊김: ${r.failure()?.errorText}`))
-  page.on('response', (r) => r.status() >= 500 && failed.push(`${r.request().method()} ${r.url()} ${r.status()} ${r.headers()['x-vercel-id'] ?? ''}`))
+  page.on('response', (r) => r.status() >= 400 && failed.push(`${r.request().method()} ${r.url()} ${r.status()} ${r.headers()['x-vercel-mitigated'] ?? ''} ${r.headers()['x-vercel-id'] ?? ''}`))
   await page.getByRole('button', { name, exact: true }).click()
   const broken = page.getByRole('heading', { name: '화면을 불러오지 못했습니다' })
   const arrived = page.waitForURL(name.endsWith(' 학생') ? /students\/.+/ : /dashboard|operations|admin/).then(() => null)
