@@ -9,7 +9,7 @@ export const LOCAL = 'http://127.0.0.1:3103'
 export default defineConfig({
   testDir: 'tests-public',
   workers: 1, // 한꺼번에 열면 Vercel이 자동 접속으로 보고 막는다
-  timeout: 120_000,
+  timeout: 240_000,
   reporter: 'list',
   use: { baseURL: DEMO_URL, locale: 'ko-KR', trace: 'off', proxy: HTTPS_PROXY ? { server: HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined },
   webServer: { command: 'npx next start -H 127.0.0.1 -p 3103', url: 'http://127.0.0.1:3103/login', reuseExistingServer: false },

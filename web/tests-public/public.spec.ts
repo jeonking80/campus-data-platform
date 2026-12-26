@@ -15,8 +15,15 @@ async function open(page: Page, url: string) {
 
 async function login(page: Page, name: string, base = '') {
   await open(page, `${base}/login`)
+  // 오류 화면은 서버가 실패해도, 요청이 도중에 끊겨도 나온다. 어느 쪽인지 알 수 있게 실패한 요청을 적는다
+  const failed: string[] = []
+  page.on('requestfailed', (r) => failed.push(`${r.method()} ${r.url()} 끊김: ${r.failure()?.errorText}`))
+  page.on('response', (r) => r.status() >= 500 && failed.push(`${r.request().method()} ${r.url()} ${r.status()} ${r.headers()['x-vercel-id'] ?? ''}`))
   await page.getByRole('button', { name, exact: true }).click()
-  await page.waitForURL(name.endsWith(' 학생') ? /students\/.+/ : /dashboard|operations|admin/)
+  const broken = page.getByRole('heading', { name: '화면을 불러오지 못했습니다' })
+  const arrived = page.waitForURL(name.endsWith(' 학생') ? /students\/.+/ : /dashboard|operations|admin/).then(() => null)
+  const problem = await Promise.race([arrived, broken.waitFor().then(() => new Date().toISOString(), () => null)])
+  if (problem) throw new Error(`${problem} 로그인하지 못함\n${failed.join('\n')}`)
 }
 
 /** 메뉴와 고르는 칸을 따라 볼 수 있는 화면을 모두 열고, 주소마다 화면의 글자를 모은다 */
