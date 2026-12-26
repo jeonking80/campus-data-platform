@@ -128,6 +128,25 @@ jobs:
       - run: JAVA_HOME="$JAVA_HOME_17_X64" uv run --locked --python 3.11 pytest tests/refine -n 2 --dist loadfile
         env: {TEST_PG_PASSWORD: ci-only}
 
+  career:
+    name: 취업관리 시스템 시험 (Laravel)
+    runs-on: ubuntu-24.04               # PHP 8.3과 Composer가 들어 있다
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env: {POSTGRES_PASSWORD: ci-only, POSTGRES_DB: career_test}       # 이 작업이 끝나면 사라지는 DB
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: composer install --no-interaction --no-progress
+        working-directory: career
+      - run: vendor/bin/phpunit
+        working-directory: career
+        env: {DB_PORT: "5432", DB_USERNAME: postgres, DB_PASSWORD: ci-only}
+
   service-db:
     name: 서비스 DB 구조 시험 (PostgreSQL ${{ matrix.version }})
     runs-on: ubuntu-24.04

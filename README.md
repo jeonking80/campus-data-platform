@@ -16,6 +16,7 @@
 | [데이터 설계서](docs/01_data-design.md) | 원천, 수집, 격리, 재실행, 게시, 권한 |
 | [지표 정의서](docs/02_metric-definitions.md) | 지표 산식과 비공개 규칙 |
 | [시험 목록](docs/03_test-scenarios.md) | 단계별 시험과 기대 결과 |
+| [취업관리 시스템 분석](docs/04_career-analysis.md) | 가상의 기존 시스템의 구조와 문제점, 고치는 순서 |
 | [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md) | 실행한 시험과 실측값 |
 
 ## 로컬 실행
@@ -265,9 +266,39 @@ uv run pytest tests/refine -n 2 --dist loadfile
 uv run pytest tests/metrics -n auto
 ```
 
+### 취업관리 시스템 (Laravel)
+
+`career` 폴더는 취업 담당자가 쓰던 **가상의 기존 시스템**입니다. 유지보수 과정을 보여주려고 직접 만들었고, 로컬과 CI에서만 실행합니다. PHP 8.3 이상(`pdo_pgsql` 포함)과 Composer가 필요합니다.
+
+```bash
+composer install --working-dir career
+```
+
+LMS와 같은 PostgreSQL 서버에 이 시스템의 DB를 만들고 가상 데이터를 넣습니다. 있던 취업 정보는 지워집니다.
+
+```bash
+uv run python -m generator.career --set CLEAN
+```
+
+담당자 계정을 만들고(비밀번호를 물어봅니다) 실행합니다. 주소는 `http://127.0.0.1:8000`입니다.
+
+```bash
+php career/artisan career:staff GAON gaon-staff
+```
+
+```bash
+php career/artisan serve
+```
+
+시험은 별도의 DB(`career_test`)를 쓰므로 넣은 데이터를 바꾸지 않습니다.
+
+```bash
+cd career && vendor/bin/phpunit
+```
+
 ### 비밀번호 다시 만들기
 
-비밀번호를 새로 만들려면 `docker compose down -v`로 **데이터까지 모두 지운 뒤** `.env`와 `.local/`을 지우고 1번부터 다시 합니다.
+비밀번호를 새로 만들려면 `docker compose down -v`로 **데이터까지 모두 지운 뒤** `.env`, `.local/`, `web/.env.local`, `career/.env`를 지우고 1번부터 다시 합니다.
 
 ### 서비스 DB 구조와 지표 산식 시험
 
