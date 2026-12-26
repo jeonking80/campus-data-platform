@@ -43,6 +43,11 @@ export default async function Students({ searchParams }: { searchParams: Promise
     <>
       <h1>{STUDENTS.name}</h1>
       {found.status && <ReleaseStatus release={found.status} />}
+      {asked.limited === '1' && (
+        <p className="alert" role="alert">
+          내려받지 못했습니다. 체험 계정은 여러 사람이 함께 쓰므로 한 시간에 내려받을 수 있는 양을 정해 두었습니다. 잠시 뒤에 다시 시도하세요.
+        </p>
+      )}
       {found.choices.length === 0 ? (
         <p className="empty">아직 학생 정보를 올리지 않았습니다.</p>
       ) : (

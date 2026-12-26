@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { type APIRequestContext, type Browser, expect, type Page, test } from '@playwright/test'
 import { LOCAL } from '../public.config'
 
 const PLACES = ['가온대학교', '누리대학교']
-const STAFF = ['대학 관리자', '취업지원 담당자', '사업단 담당자']
+const STAFF = ['대학 관리자', '취업지원 담당자', '사업단 담당자', '교수']
 const ACCOUNTS = [...PLACES.flatMap((p) => STAFF.map((s) => `${p} ${s}`)), '플랫폼 플랫폼 관리자', '플랫폼 데이터 운영자']
 
 /** 공개 주소는 사람이 보는 속도로 연다. 막혔으면 화면의 차이로 보지 않고 바로 알린다 */
@@ -15,7 +16,7 @@ async function open(page: Page, url: string) {
 async function login(page: Page, name: string, base = '') {
   await open(page, `${base}/login`)
   await page.getByRole('button', { name, exact: true }).click()
-  await page.waitForURL(/dashboard|operations|admin/)
+  await page.waitForURL(name.endsWith(' 학생') ? /students\/.+/ : /dashboard|operations|admin/)
 }
 
 /** 메뉴와 고르는 칸을 따라 볼 수 있는 화면을 모두 열고, 주소마다 화면의 글자를 모은다 */
@@ -23,7 +24,7 @@ async function read(page: Page) {
   const seen = new Map<string, string>()
   const next = [new URL(page.url()).pathname]
   for (let path = next.shift(); path; path = next.shift()) {
-    // 학생 상세는 아직 공개 데모에 올리지 않았다. 관리 화면은 로컬에만 SSO 계정과 그 이력이 있어 아래에서 따로 본다
+    // 학생은 아래에서 몇 명만 본다. 관리 화면은 로컬에만 SSO 계정과 그 이력이 있어 아래에서 따로 본다
     if (seen.has(path) || path.startsWith('/students') || path.startsWith('/admin')) continue
     await open(page, new URL(path, page.url()).href)
     await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
@@ -48,6 +49,57 @@ for (const name of ACCOUNTS.filter((a) => a !== '플랫폼 플랫폼 관리자')
     expect(PLACES.filter((p) => text.includes(p))).toEqual(name.startsWith('플랫폼') ? PLACES : [name.split(' ')[0]])
     console.log(`${name}: 화면 ${Object.keys(shown).length}개`)
   })
+
+/** 화면의 글자. 접어 둔 것도 편다 */
+const text = async (page: Page) => {
+  await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+  return page.locator('main').innerText()
+}
+
+for (const [name, courses, scores] of [['가온대학교 취업지원 담당자', true, false], ['누리대학교 사업단 담당자', false, false], ['가온대학교 교수', true, true]] as const)
+  test(`NEO-04 학생 목록과 상세, 내려받은 파일이 로컬과 같다: ${name}`, async ({ page, browser }) => {
+    const local = await browser.newPage()
+    await login(page, name)
+    await login(local, name, LOCAL)
+    const same = async (path: string) => {
+      await open(page, new URL(path, page.url()).href)
+      await open(local, LOCAL + path)
+      const shown = await text(page)
+      expect(shown, path).toBe(await text(local))
+      return shown
+    }
+    for (const path of ['/students?status=GRADUATED', '/students?status=ENROLLED', '/students?page=2', '/students?page=9999', '/students']) await same(path)
+    const links = await page.locator('tbody a').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).pathname))
+    const details = [links[0]!, links.at(-1)!]
+    const shown: string[] = []
+    for (const path of details) shown.push(await same(path))
+    expect([shown.join().includes('교과목 이수'), shown.join().includes('등급')]).toEqual([courses, scores])
+    await open(page, new URL('/students', page.url()).href)
+    await open(local, `${LOCAL}/students`)
+    const files = await Promise.all([page, local].map(async (p) => {
+      const saved = p.waitForEvent('download')
+      await p.getByRole('button', { name: '엑셀로 내려받기' }).click()
+      return readFileSync(await (await saved).path())
+    }))
+    expect(files[0]!.length).toBeGreaterThan(5000)
+    expect(files[0]!.equals(files[1]!)).toBe(true)
+    // 다른 대학의 체험 계정으로는 같은 주소가 없는 화면이다
+    const other = await (await browser.newContext()).newPage()
+    await login(other, name.startsWith('가온') ? '누리대학교 취업지원 담당자' : '가온대학교 취업지원 담당자')
+    await other.waitForTimeout(2000)
+    expect((await other.goto(new URL(details[0]!, other.url()).href))?.status()).toBe(404)
+  })
+
+test('NEO-04 학생은 자기 정보만 본다', async ({ page, browser }) => {
+  const local = await browser.newPage()
+  await login(page, '누리대학교 학생')
+  await login(local, '누리대학교 학생', LOCAL)
+  expect(new URL(page.url()).pathname).toBe(new URL(local.url()).pathname)
+  expect(await text(page)).toBe(await text(local))
+  expect(await text(page)).toContain('example.invalid')
+  await open(page, new URL('/students', page.url()).href)
+  expect(page.url()).toBe(local.url().replace(LOCAL, new URL(page.url()).origin))
+})
 
 for (const [name, menus] of [['가온대학교 대학 관리자', ['계정', '열람 기록', '변경 이력']], ['플랫폼 플랫폼 관리자', ['대학', 'SSO 설정', '계정', '변경 이력']]] as const)
   test(`WEB-05 관리 화면은 보기만 하고, 꺼 둔 단추를 켜서 보내도 거부한다: ${name}`, async ({ page }) => {
@@ -100,7 +152,7 @@ test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 
   const received = (await Promise.all(bodies)).join()
   expect(received).toContain('격리 사유')
   for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup']) expect(received.includes(secret), secret).toBe(false)
-  for (const path of ['/dashboard', '/operations']) {
+  for (const path of ['/dashboard', '/operations', '/students', '/admin']) {
     const answer = await request.get(path, { maxRedirects: 0 })
     expect([answer.status(), answer.headers().location]).toEqual([307, '/login'])
   }

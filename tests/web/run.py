@@ -49,6 +49,9 @@ def people(school):
 FAILURE = """
     create function public.fail() returns trigger language plpgsql as $$ begin raise exception '기록 실패 {student_no}' using detail = '{full_name}'; end $$;
     create trigger fail before insert on svc.access_log for each row when (new.student_key = '{student_key}') execute function public.fail();
+    -- 체험 계정의 내려받기 한도를 넘긴 것과 같은 오류. 한도 자체는 구조 시험에서 본다
+    create function public.limited() returns trigger language plpgsql as $$ begin raise exception '한도' using errcode = 'DL001'; end $$;
+    create trigger limited before insert on svc.access_log for each row when (new.resource = 'STUDENT_DOWNLOAD' and new.university_id = 9) execute function public.limited();
 """
 
 
@@ -109,7 +112,7 @@ def seed(admin, name, ops_login, folder):
     world.sql(FAILURE.format(**gaon.pii[FAILS]))
     for code, school in world.schools.items():
         for role, person in (("PROFESSOR", school.rows["professor"][0]["professor_key"]), ("STUDENT", school.pii[SCRIPT]["student_key"])):
-            world.sql("insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s)", (school.id, f"demo:{code}", role, role, person))
+            world.sql("update svc.user_account set person_key = %s where issuer = %s and subject = %s", (person, f"demo:{code}", role))
     world.sql("""insert into svc.university values (8, 'EMPTY', '게시 전 대학교', 'KR-11'), (9, 'FAILED', '첫 게시 실패 대학교', 'KR-11');
         insert into svc.published_university (university_id, last_attempt_as_of, last_attempt_status, last_attempt_at, last_failed_sources) values (9, '2026-12-20', 'FAILED', now(), '{HAKSA}');
         insert into svc.sso_config (issuer, university_id, client_id) values ('demo:EMPTY', 8, 'demo'), ('demo:FAILED', 9, 'demo');

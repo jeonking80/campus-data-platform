@@ -11,7 +11,7 @@ from . import service_db, settings
 CLIENT = "campus-web"
 # 로그인 이름: 역할. 역할은 서비스 DB에만 있고 로그인 서버에는 넣지 않는다
 STAFF = {"admin": "UNIV_ADMIN", "career": "CAREER_STAFF", "project": "PROJECT_STAFF"}
-PEOPLE = {"professor": "PROFESSOR", "student": "STUDENT"}
+PEOPLE = ("professor", "student")
 PLATFORM = {"platform": "PLATFORM_ADMIN", "operator": "DATA_OPERATOR"}
 STRANGER = "newcomer"           # 로그인 서버에는 있지만 이 서비스에는 등록하지 않은 사람
 
@@ -45,28 +45,9 @@ def accounts(found):
         for realm, issuer, univ, roles in found for user, role in roles.items()]
 
 
-# 담당 학생이 가장 많은 교수와, 그 교수의 학생 가운데 볼 내역이 가장 많은 학생
-PICK = """
-    with now as (select a.professor_key, a.student_key from svc.advisor_assignment a join svc.published_state p on p.active_slot = a.slot where a.university_id = %s and a.ended_on is null),
-    chosen as (select professor_key from now group by 1 order by count(*) desc, 1 limit 1)
-    select professor_key, student_key from now join chosen using (professor_key)
-    order by (select count(*) from svc.lms_enrollment l where l.student_key = now.student_key) + (select count(*) from svc.internship i where i.student_key = now.student_key) desc, student_key limit 1"""
-
-
 def people(con, found):
     """학생과 교수의 계정을 게시된 사람과 연결한다. 게시한 학생이 없는 대학의 realm을 돌려준다"""
-    missing = []
-    for realm, issuer, univ, _ in found:
-        if univ is None:
-            continue
-        picked = con.execute(PICK, (univ,)).fetchone()
-        if not picked:
-            missing.append(realm)
-            continue
-        for (user, role), person in zip(PEOPLE.items(), picked):
-            con.execute("""insert into svc.user_account (university_id, issuer, subject, role, person_key, display_name) values (%s, %s, %s, %s, %s, %s)
-                on conflict (issuer, subject) do update set person_key = excluded.person_key""", (univ, issuer, subject(realm, user), role, person, user))
-    return missing
+    return [realm for realm, issuer, univ, _ in found if univ and not con.execute(*service_db.person_accounts(univ, issuer, *((subject(realm, user), user) for user in PEOPLE))).rowcount]
 
 
 def main():

@@ -1,8 +1,9 @@
 import type { NextRequest } from 'next/server'
 import { tryCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
+import { overLimit } from '@/lib/db'
 import { screens, STUDENTS } from '@/lib/roles'
-import { cleanSearch } from '@/lib/search'
+import { address, cleanSearch } from '@/lib/search'
 import { cells, COLUMNS, list, record } from '@/lib/students'
 import { xlsx } from '@/lib/xlsx'
 
@@ -19,7 +20,11 @@ export async function POST(request: NextRequest) {
     const rows = await list(db, filter)
     await record(db, 'STUDENT_DOWNLOAD', rows.map((r) => r.student_key))
     return { rows, day: (await release(db))?.asOf ?? null }
-  }, 'log')
+  }, 'log').catch((error) => {
+    if (!overLimit(error)) throw error
+    return 'limited' as const
+  })
+  if (found === 'limited') return new Response(null, { status: 303, headers: { location: address(STUDENTS.href, { department: filter.department, status: filter.status, limited: 1 }) } })
   if (!found) return new Response(null, { status: 303, headers: { location: '/login' } })
   if (!found.value) return new Response(null, { status: 404 })
   return new Response(new Uint8Array(xlsx('학생 목록', [COLUMNS, ...found.value.rows.map(cells)])), {

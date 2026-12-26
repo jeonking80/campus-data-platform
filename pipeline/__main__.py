@@ -81,7 +81,7 @@ def main():
     again.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="다시 정제할 첫 기준일")
     push = commands.add_parser("publish", help="승인된 결과로 모든 대학의 서비스 DB를 새 기준일로 바꾼다")
     push.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
-    commands.add_parser("upload", help="로컬에 게시한 지표와 실행 이력을 공개 데모의 Neon에 올린다")
+    commands.add_parser("upload", help="로컬에 게시한 결과를 공개 데모의 Neon에 올린다")
     approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
     approve.add_argument("run_id")
     approve.add_argument("--by", required=True)

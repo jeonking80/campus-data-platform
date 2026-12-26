@@ -40,6 +40,28 @@ def accounts(univs):
         for issuer, univ, roles in issuers for role in roles]
 
 
+# 담당 학생이 가장 많은 교수와, 그 교수의 학생 가운데 볼 내역이 가장 많은 학생
+PICK = """
+    with now as (select a.professor_key, a.student_key from svc.advisor_assignment a join svc.published_state p on p.active_slot = a.slot where a.university_id = %s and a.ended_on is null),
+    chosen as (select professor_key from now group by 1 order by count(*) desc, 1 limit 1)
+    select professor_key, student_key from now join chosen using (professor_key)
+    order by (select count(*) from svc.lms_enrollment l where l.student_key = now.student_key) + (select count(*) from svc.internship i where i.student_key = now.student_key) desc, student_key limit 1"""
+
+
+def person_accounts(univ, issuer, professor, student):
+    """(SQL, 값들). 교수와 학생의 계정을 게시된 사람과 연결한다. 게시한 학생이나 등록한 발급자가 없으면 0행이다. professor, student: (식별값, 이름)"""
+    return f"""insert into svc.user_account (university_id, issuer, subject, role, person_key, display_name)
+        select c.university_id, c.issuer, a.subject, a.role, a.person, a.name from ({PICK}) p
+        cross join lateral (values (%s, 'PROFESSOR', p.professor_key, %s), (%s, 'STUDENT', p.student_key, %s)) a(subject, role, person, name)
+        join svc.sso_config c on c.issuer = %s
+        on conflict (issuer, subject) do update set person_key = excluded.person_key""", (univ, *professor, *student, issuer)
+
+
+def demo_people(univs):
+    """체험 로그인의 교수와 학생. 게시한 데이터에서 고르므로 게시한 뒤에 만든다"""
+    return [person_accounts(u.id, f"demo:{u.code}", ("PROFESSOR", "체험 계정"), ("STUDENT", "체험 계정")) for u in univs]
+
+
 def prepare(admin, name, passwords, univs, reset=False):
     """로컬의 데이터베이스를 준비한다. 여러 번 실행해도 된다. admin: 관리자의 접속 정보. passwords: {역할: 비밀번호}"""
     ident, (schema, digest) = sql.Identifier(name), structure()
@@ -70,10 +92,11 @@ def prepare(admin, name, passwords, univs, reset=False):
 
 
 def demo_accounts(admin, name, univs):
-    """여러 번 실행해도 된다"""
+    """여러 번 실행해도 된다. 교수와 학생까지 만들었으면 True"""
     with psycopg.connect(**{**admin, "dbname": name}, options="-c role=migrator") as con:
         for query, params in accounts(univs):
             con.execute(query, params)
+        return all([con.execute(query, params).rowcount for query, params in demo_people(univs)])
 
 
 def main():
@@ -90,8 +113,8 @@ def main():
     except SchemaChanged as e:
         print(e)
         return 1
-    if args.demo:
-        demo_accounts(admin, NAME, univs)
+    if args.demo and not demo_accounts(admin, NAME, univs):
+        print("게시한 학생이 없어 교수와 학생의 체험 계정은 만들지 못했습니다. 게시한 뒤 --demo로 다시 실행하세요")
     print("서비스 DB를 준비했습니다.")
     return 0
 

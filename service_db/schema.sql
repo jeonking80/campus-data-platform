@@ -362,7 +362,7 @@ create policy app_read on svc.access_log for select to app_user using (
 create policy app_read on svc.change_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'PLATFORM_ADMIN' and for_platform);
 
--- ── 6. 허용된 SECURITY DEFINER 함수 11개 ─────────────────────────
+-- ── 6. 허용된 SECURITY DEFINER 함수 12개 ─────────────────────────
 -- 로그인 전에는 문맥이 없어 관리 테이블이 0행이므로, 로그인에 필요한 것만 함수로 내준다.
 -- 토큰의 서명과 대상을 검증하려면 발급자 설정이 필요하다. 발급자가 정확히 맞는 1건만 돌려준다.
 create function svc.sso_lookup(p_issuer text)
@@ -429,6 +429,29 @@ end $$;
 create trigger log_change after insert or update or delete on svc.university for each row execute function svc.log_change('university_id');
 create trigger log_change after insert or update or delete on svc.sso_config for each row execute function svc.log_change('issuer');
 create trigger log_change after insert or update or delete on svc.user_account for each row execute function svc.log_change('user_id');
+
+-- 공개 데모는 누구나 내려받을 수 있다. 무료 DB의 용량과 전송량을 지키려고, 체험 계정만 내려받기를 한 시간에 5만 명분으로 제한하고 기록은 최근 것만 남긴다.
+-- 최근인지는 번호로 본다. 번호의 범위를 정해 두고 읽으므로 기록이 아무리 많아도 느려지지 않는다.
+create function svc.limit_demo_log() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare last_id bigint; keep constant int := 100000; per_hour constant int := 50000;
+begin
+  if not exists (select 1 from svc.user_account u where u.user_id = svc.ctx_user() and u.issuer like 'demo:%') then return null; end if;
+  select max(a.log_id) into last_id from added a;
+  if exists (select 1 from added a where a.resource = 'STUDENT_DOWNLOAD') and per_hour < (
+    select count(*) from svc.access_log l join svc.user_account u using (user_id)
+    where l.log_id > last_id - keep and l.resource = 'STUDENT_DOWNLOAD' and l.accessed_at > now() - interval '1 hour' and u.issuer like 'demo:%') then
+    raise exception '체험 계정의 내려받기 한도를 넘었습니다' using errcode = 'DL001';
+  end if;
+  begin
+    delete from svc.access_log l where l.log_id in (
+      select o.log_id from svc.access_log o join svc.user_account u using (user_id)
+      where o.log_id > last_id - 2 * keep and o.log_id <= last_id - keep and u.issuer like 'demo:%' for update of o skip locked);
+  exception when serialization_failure then null;      -- 다른 요청이 먼저 지웠다. 남은 것은 다음 기록 때 지운다
+  end;
+  return null;
+end $$;
+create trigger limit_demo_log after insert on svc.access_log referencing new table as added for each statement execute function svc.limit_demo_log();
 
 -- 보관 기간이 지난 기록을 지운다. 게시할 때마다 부른다. 기간은 여기에만 있어 게시 계정이 줄일 수 없다.
 create function svc.purge_logs() returns void

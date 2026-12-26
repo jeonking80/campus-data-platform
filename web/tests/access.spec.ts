@@ -32,16 +32,21 @@ test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({
 test('화면에 있는 체험 계정은 모두 DB에 있다', async ({ page }) => {
   await page.goto('/login')
   const count = await page.locator('.choices button').count()
-  expect(count).toBe(8)
+  expect(count).toBe(12)
   for (let i = 0; i < count; i++) {
     await page.goto('/login')
     const button = page.locator('.choices button').nth(i)
     const name = await button.getAttribute('aria-label')
     await button.click()
+    if (name?.endsWith(' 학생')) {
+      await expect(page).toHaveURL(/\/students\/[0-9a-f-]{36}$/)
+      await expect(page.locator('.account')).toContainText(name)
+      continue
+    }
     const [url, shown] = { '플랫폼 데이터 운영자': ['/operations', '게시 상태 표'], '플랫폼 플랫폼 관리자': ['/admin/universities', '등록한 대학 표'] }[name ?? ''] ?? ['/dashboard', '']
     await expect(page).toHaveURL(url as string)
     await expect(page.locator('.account')).toContainText((name ?? '').replace(/^플랫폼 /, ''))
-    await expect(shown ? page.getByRole('region', { name: shown }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(shown ? '누리대학교' : '%')
+    await expect(shown ? page.getByRole('region', { name: shown }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(shown ? '누리대학교' : name?.endsWith(' 교수') ? /%|비공개/ : '%')
   }
 })
 

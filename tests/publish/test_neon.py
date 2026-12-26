@@ -1,8 +1,9 @@
 """로컬의 게시 결과를 Neon에 올리기 (PUB-37~40). Neon을 흉내 낸 서버로 확인한다"""
 import json
 import secrets
+import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 
 import psycopg
 import pytest
@@ -18,6 +19,7 @@ from school import DAYS, UNIVS
 
 ONE, TWO, THREE = DAYS[:3]
 ALL = list(UNIVS.values())
+CONTEXT = "select set_config('app.university_id', %s, true), set_config('app.role', %s, true), set_config('app.person_key', %s, true)"
 BAD = {"row_no": 3, "column_name": "SCORE", "reason_code": "RANGE_INVALID", "is_derived": False}
 
 
@@ -57,6 +59,7 @@ def prepare(neon, *args, **more):
 @pytest.fixture
 def neon(empty):
     prepare(empty, None, ALL, demo=True)
+    look(empty.url, "update svc.published_state set min_gap = '0'")
     return empty
 
 
@@ -67,7 +70,10 @@ def look(url, query, *params):
 
 
 def content(sql):
-    return {t: sorted(json.dumps(r, default=str, sort_keys=True) for r in sql(f"select * from svc.{t}")) for t in TABLES}
+    """화면에 보이는 내용. 학생 상세는 활성 슬롯의 것이고, 두 DB의 슬롯은 서로 다를 수 있어 이름을 뺀다"""
+    active = "where slot = (select active_slot from svc.published_state)"
+    found = {t: sql(f"select * from svc.{t} {active if t in DETAIL else ''}") for t in (*TABLES, *DETAIL)}
+    return {t: sorted(json.dumps({k: v for k, v in r.items() if k != "slot"}, default=str, sort_keys=True) for r in rows) for t, rows in found.items()}
 
 
 def upload(world, neon):
@@ -82,6 +88,10 @@ def same(world, neon):
 def local(world):
     """이틀을 게시했고 격리한 행이 있는 로컬"""
     for s in world.schools.values():
+        # 담당이 모두 끝난 교수. 체험 계정으로 고르면 볼 학생이 없다
+        past = s.add("professor", professor_key=str(uuid.uuid5(uuid.NAMESPACE_OID, f"{s.univ}PAST")), department_key="010", is_active=True)["professor_key"]
+        for p in s.pii:
+            s.add("advisor_assignment", student_key=p["student_key"], professor_key=past, started_on=date(2020, 3, 1), ended_on=date(2021, 2, 28))
         s.bad = {"GRADE": [BAD, {**BAD, "row_no": 4}], "EMPLOYMENT": [{**BAD, "column_name": None, "reason_code": "DUPLICATE_EXACT"}]}
     for day in (ONE, TWO):
         world.save(day)
@@ -89,13 +99,19 @@ def local(world):
     return world
 
 
-def test_pub37_same_as_local_without_students(local, neon):
-    """지표, 상태, 이력이 로컬과 모두 같다. 학생 상세와 개인정보는 한 행도 올리지 않는다. 화면의 계정으로 읽힌다"""
+def test_pub37_same_as_local(local, neon):
+    """지표, 상태, 이력, 학생 상세가 로컬과 모두 같다. 화면의 계정으로 읽히고, 체험 계정의 교수와 학생은 올린 사람과 이어진다"""
     assert upload(local, neon) == {"GAON": (str(TWO), 2), "NURI": (str(TWO), 2)}
     assert same(local, neon) and all(content(local.sql).values())
-    assert {t: look(neon.url, f"select count(*) n from svc.{t}")[0]["n"] for t in DETAIL} == dict.fromkeys(DETAIL, 0)      # NEO-04
-    everything = json.dumps(content(lambda q: look(neon.url, q)), ensure_ascii=False)
-    assert not any(p[k] and p[k] in everything for s in local.schools.values() for p in s.pii for k in ("student_key", "student_no", "full_name"))
+    # 개인정보는 정해 둔 표에만 있다
+    rest = json.dumps({t: rows for t, rows in content(lambda q: look(neon.url, q)).items() if t in TABLES}, ensure_ascii=False)
+    assert not any(p[k] and p[k] in rest for s in local.schools.values() for p in s.pii for k in ("student_key", "student_no", "full_name"))
+    people = {(r["university_id"], r["role"]): str(r["person_key"]) for r in look(neon.url, "select * from svc.user_account where person_key is not null")}
+    assert people.keys() == {(u.id, role) for u in ALL for role in ("PROFESSOR", "STUDENT")}
+    for univ in (1, 2):
+        _, _, mine, _, advised = neon.run("set local role app_user", (CONTEXT, (str(univ), "STUDENT", people[univ, "STUDENT"])), "select student_key from svc.student",
+                                     (CONTEXT, (str(univ), "PROFESSOR", people[univ, "PROFESSOR"])), ("select count(*) as n, bool_or(student_key = %s) as mine from svc.student", (people[univ, "STUDENT"],)))
+        assert [r["student_key"] for r in mine] == [people[univ, "STUDENT"]] and advised[0]["mine"] == "t" and int(advised[0]["n"]) > 1
     *_, login = neon.run("set local role app_user", "select svc.start_session('demo:GAON', 'UNIV_ADMIN', sha256('token'))", "select university_id, role from svc.session_lookup(sha256('token'))")
     assert login[0]["university_id"] == "1" and login[0]["role"] == "UNIV_ADMIN"
     *_, runs, other = neon.run("set local role app_user", "select set_config('app.university_id', '1', true), set_config('app.role', 'UNIV_ADMIN', true)",
@@ -146,7 +162,7 @@ def test_pub39_nothing_changes_when_it_fails(local, neon):
     keep, sent = neon.run, []
 
     def lose(*statements):
-        neon.server.lose_answer = len(statements) > 5
+        neon.server.lose_answer = "select svc.purge_logs()" in statements        # 비우기가 아니라 넣고 전환하는 요청
         sent.append(len(statements))
         return keep(*statements)
     neon.run = lose
@@ -221,13 +237,52 @@ def test_pub38_older_result_does_not_come_back(local, neon, monkeypatch, day):
 
 
 def test_pub38_same_result_twice_at_once(local, neon, monkeypatch):
-    """같은 결과를 두 곳에서 함께 올리면 둘 다 성공한다"""
+    """같은 결과를 두 곳에서 함께 올리면 늦은 쪽은 멈추고, 다시 실행하면 바꿀 것이 없다. 비우기 전이든 뒤든 화면의 슬롯은 건드리지 않는다"""
     def first():
         with serve(neon.url) as other:
             upload(local, other)
     between(monkeypatch, first)
-    upload(local, neon)
+    with pytest.raises(UploadRefused, match="다시 실행하세요"):
+        upload(local, neon)
     assert same(local, neon)
+    look(neon.url, "delete from svc.student_pii where slot = (select active_slot from svc.published_state)")        # 다시 넣어야 하게 만든다
+    monkeypatch.undo()
+    keep = neon.run
+
+    def run(*statements):
+        if "select svc.purge_logs()" in statements:
+            neon.run = keep
+            first()
+        return keep(*statements)
+    neon.run = run
+    with pytest.raises(UploadRefused, match="다시 실행하세요"):
+        upload(local, neon)
+    assert same(local, neon) and upload(local, neon) and same(local, neon)
+
+
+def test_pub41_details_only_when_changed(local, neon):
+    """학생 상세는 바뀌었을 때만 보내고, 넣다가 실패하면 화면은 옛 슬롯을 그대로 본다"""
+    upload(local, neon)
+    slot = lambda: look(neon.url, "select active_slot from svc.published_state")[0]["active_slot"]  # noqa: E731
+    before, active, big = content(lambda q: look(neon.url, q)), slot(), max(neon.server.sizes)
+    neon.server.sizes.clear()
+    upload(local, neon)
+    assert slot() == active and max(neon.server.sizes) < big / 2
+    local.grow()
+    local.save(THREE)
+    assert local.publish(THREE) == {"GAON": [], "NURI": []}
+    look(neon.url, "create function svc.spoil() returns trigger language plpgsql as $$ begin new.full_name := '다른 이름'; return new; end $$")
+    look(neon.url, "create trigger spoil before insert on svc.student_pii for each row execute function svc.spoil()")
+    with pytest.raises(NeonError, match="student_pii: 로컬과 다름"):
+        upload(local, neon)
+    assert slot() == active and content(lambda q: look(neon.url, q)) == before
+    look(neon.url, "drop trigger spoil on svc.student_pii")
+    upload(local, neon)
+    assert slot() != active and same(local, neon)
+    look(neon.url, "update svc.published_state set min_gap = '1 hour'")     # 방금 전환했으면 옛 슬롯을 읽는 사람이 있을 수 있다
+    look(neon.url, "delete from svc.grade_score")
+    with pytest.raises(NeonError, match="슬롯을 비울 수 없습니다"):
+        upload(local, neon)
 
 
 def test_pub38_emptied_meanwhile(local, neon, monkeypatch):

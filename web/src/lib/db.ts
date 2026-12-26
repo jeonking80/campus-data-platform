@@ -14,6 +14,9 @@ export type Mode = 'read' | 'log' | 'manage'
 /** 체험 계정은 여러 사람이 함께 쓴다. 한 사람이 바꾸면 다른 사람의 화면이 바뀌므로 관리 화면은 보기만 한다 */
 export class DemoReadOnly extends Error {}
 
+/** 체험 계정이 한 시간에 내려받을 수 있는 양을 넘었다. DB의 트리거가 정한다 */
+export const overLimit = (error: unknown) => (error as { code?: string }).code === 'DL001'
+
 const shared = globalThis as { pool?: Pool }
 
 function pool(): Pool {

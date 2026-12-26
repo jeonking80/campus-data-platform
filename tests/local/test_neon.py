@@ -9,7 +9,7 @@ import pytest
 from fake_neon import serve
 from harness import admin_login
 from pipeline import settings
-from pipeline.neon import DIGEST, TABLES, Neon, NeonError
+from pipeline.neon import DIGEST, SLOT_DIGEST, TABLES, Neon, NeonError
 from pipeline.publish import DETAIL
 
 ENV = settings.load_env()
@@ -32,8 +32,8 @@ def both():
         yield local, lambda *statements: [[list(row.values()) for row in rows] for rows in neon.run(*statements)]
 
 
-def context(role, university="", user=""):
-    return "set local time zone 'UTC'", f"set local role {role}", f"select set_config('app.role', '{user}', true), set_config('app.university_id', '{university}', true)"
+def context(role, university="", user="", person=""):
+    return "set local time zone 'UTC'", f"set local role {role}", f"select set_config('app.role', '{user}', true), set_config('app.university_id', '{university}', true), set_config('app.person_key', '{person}', true)"
 
 
 SAME = {
@@ -53,14 +53,19 @@ def test_neo01_structure(both, name):
     assert remote == local and local
 
 
-@pytest.mark.parametrize("university, user", (("1", "UNIV_ADMIN"), ("2", "UNIV_ADMIN"), ("1", "CAREER_STAFF"), ("", "DATA_OPERATOR"), ("", "PLATFORM_ADMIN"), ("1", ""), ("", "")))
+@pytest.mark.parametrize("university, user", (("1", "UNIV_ADMIN"), ("2", "UNIV_ADMIN"), ("1", "CAREER_STAFF"), ("2", "PROJECT_STAFF"), ("1", "PROFESSOR"), ("2", "STUDENT"), ("", "DATA_OPERATOR"), ("", "PLATFORM_ADMIN"), ("1", ""), ("", "")))
 def test_neo01_every_role_sees_the_same(both, university, user):
-    """역할과 대학마다 보이는 행이 로컬과 같다. 문맥이 없으면 0행이다"""
-    queries = [f"select '{t}' as name, {DIGEST.format(t)} as digest" for t in TABLES]
-    local, remote = (run(*context("app_user", university, user), *queries)[3:] for run in both)
+    """역할과 대학마다 보이는 행이 로컬과 같다. 문맥이 없으면 0행이다. 교수와 학생은 체험 계정과 이어진 사람으로 본다"""
+    found = []
+    for run in both:
+        (((slot,),), people) = run("select active_slot from svc.published_state", f"select person_key from svc.user_account where issuer in ('demo:GAON', 'demo:NURI') and university_id::text = '{university}' and role = '{user}' and person_key is not null")
+        person = people[0][0] if user in ("PROFESSOR", "STUDENT") else ""
+        queries = [f"select '{t}' as name, {DIGEST.format(t)} as digest" for t in TABLES] + [f"select '{t}' as name, {SLOT_DIGEST.format(t, slot)} as digest" for t in DETAIL]
+        found.append((person, run(*context("app_user", university, user, person), *queries)[3:]))
+    local, remote = found
     assert remote == local
-    if not (university or user):
-        assert {found for (_, found), in remote} == {"0:0"}
+    seen = {name for ((name, digest),) in remote[1] if digest != "0:0"}
+    assert ("student" in seen) == (user in ("CAREER_STAFF", "PROJECT_STAFF", "PROFESSOR", "STUDENT")) and (seen or not (university and user))
 
 
 @pytest.mark.parametrize("role, query", (
@@ -74,9 +79,15 @@ def test_neo01_denied(both, role, query):
 
 
 def test_neo03_neo04(both):
-    """학생 상세와 개인정보가 0행이고, 크기가 목표 안이다"""
+    """활성 슬롯의 학생 상세가 로컬과 모두 같고, 크기가 목표 안이다. 연락처는 있을 수 없는 번호와 주소뿐이다"""
+    details = []
+    for run in both:
+        ((slot,),), = run("select active_slot from svc.published_state")
+        details.append(run("set local time zone 'UTC'", *(f"select {SLOT_DIGEST.format(t, slot)}" for t in DETAIL))[1:])
+    local, remote = details
+    assert remote == local and [["0:0"]] not in remote
     _, remote = both
-    assert remote(*(f"select count(*) from svc.{t}" for t in DETAIL)) == [[["0"]]] * len(DETAIL)
+    assert remote("select count(*) from svc.student_pii where phone !~ '^000-' or email !~ '@example\\.invalid$'") == [[["0"]]]
     (((size,),),) = remote("select pg_database_size(current_database())")
     print(f"\nNeon의 크기: {int(size) / 2**20:.1f}MB")
     assert int(size) < 200 * 2**20

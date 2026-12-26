@@ -2,7 +2,7 @@ import { ROLES } from './roles'
 
 /** 공개 데모의 체험 계정. DB에는 python -m pipeline.service_db --demo가 같은 이름으로 만든다 */
 const UNIVERSITIES = { GAON: '가온대학교', NURI: '누리대학교' }
-const SUBJECTS = ['UNIV_ADMIN', 'CAREER_STAFF', 'PROJECT_STAFF'] as const
+const SUBJECTS = ['UNIV_ADMIN', 'CAREER_STAFF', 'PROJECT_STAFF', 'PROFESSOR', 'STUDENT'] as const
 const DEMO = 'demo:'
 
 export const demoEnabled = () => process.env.DEMO_LOGIN === '1'

@@ -322,6 +322,35 @@ begin; select t.ctx(2,6,'UNIV_ADMIN') \g /dev/null
 begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
   select t.eq('데이터 운영자의 열람 기록 조회', (select count(*) from svc.access_log), 0); commit;
 
+\echo '── 체험 계정의 내려받기 한도'
+begin; reset role;
+  insert into svc.user_account(user_id, university_id, issuer, subject, role) overriding system value values (900,1,'demo:GAON','visitor','CAREER_STAFF');
+  insert into svc.access_log(university_id,user_id,role,student_key,resource) values (1,3,'CAREER_STAFF',gen_random_uuid(),'REAL');
+  create function t.look(uid int, what text, n int) returns void language sql as $$
+    insert into svc.access_log(university_id,user_id,role,student_key,resource) select 1, uid, 'CAREER_STAFF', gen_random_uuid(), what from generate_series(1, n) $$;
+  grant execute on function t.look to app_user;
+  set local role app_user;
+  select t.ctx(1,900,'CAREER_STAFF'), t.look(900,'STUDENT_DOWNLOAD',49999), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
+  select t.fails('한 시간에 5만 명분을 넘는 내려받기 거부', $q$select t.look(900,'STUDENT_DOWNLOAD',1)$q$, 'DL001');
+  select t.look(900,'STUDENT_DETAIL',1) \g /dev/null
+  reset role; select t.ctx(1,null,null), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null   -- 이미 한도를 넘긴 상태
+  set local role app_user;
+  select t.ctx(1,3,'CAREER_STAFF'), t.look(3,'STUDENT_DOWNLOAD',3) \g /dev/null
+  reset role;
+  select t.eq('한도를 넘어도 상세는 열리고, 체험이 아닌 계정은 제한 없음', (select count(*) from svc.access_log where resource='STUDENT_DETAIL' and user_id=900) * 10 + (select count(*) from svc.access_log where resource='STUDENT_DOWNLOAD' and user_id=3), 13);
+  update svc.access_log set accessed_at = now() - interval '61 minutes' where user_id = 900;
+  set local role app_user;
+  select t.ctx(1,900,'CAREER_STAFF'), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
+  reset role;
+  select t.eq('한 시간이 지나면 다시 받을 수 있음', (select count(*) from svc.access_log where user_id=900), 50003);
+  select setval(pg_get_serial_sequence('svc.access_log','log_id'), (select max(log_id) from svc.access_log) + 100000 - 1) \g /dev/null
+  set local role app_user;
+  select t.look(900,'STUDENT_DETAIL',1) \g /dev/null
+  reset role;
+  select t.eq('체험 계정의 기록은 최근 10만 번 안의 것만 남음', (select count(*) from svc.access_log where user_id=900), 1);
+  select t.eq('체험이 아닌 계정의 기록은 지우지 않음', (select count(*) from svc.access_log where user_id=3 and resource in ('REAL','STUDENT_DOWNLOAD')), 4);
+rollback;
+
 \echo '── 변경 이력'
 begin; select t.ctx(1,5,'UNIV_ADMIN'), set_config('app.client_ip', '192.0.2.7', true) \g /dev/null
   update svc.user_account set role='PROJECT_STAFF' where user_id=3;
@@ -394,7 +423,7 @@ begin;   -- 새 테이블에서 빠뜨리면 위의 두 검사가 찾는다
 rollback;
 select t.eq('앱·게시 계정에 직접 권한이 있는 파티션', (select count(*) from pg_class c, unnest(array['app_user','publisher']) r where relnamespace='svc'::regnamespace and relispartition and relkind='r' and has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate')), 0);
 select t.eq('security_invoker가 없는 뷰와 Materialized View', (select count(*) from pg_class where relnamespace='svc'::regnamespace and (relkind='m' or relkind='v' and not coalesce(reloptions::text ~ 'security_invoker=(true|on|1)', false))), 0);
-select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('sso_lookup','sso_choices','start_session','session_lookup','end_session','reset_inactive_slot','analyze_inactive_slot','switch_active_slot','end_sessions','log_change','purge_logs')), 0);
+select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('sso_lookup','sso_choices','start_session','session_lookup','end_session','reset_inactive_slot','analyze_inactive_slot','switch_active_slot','end_sessions','log_change','purge_logs','limit_demo_log')), 0);
 select t.eq('부모 파티션 테이블의 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid where c.relnamespace='svc'::regnamespace and c.relkind='p' and k.contype='f'), 0);
 select t.eq('외래키가 없는 슬롯 파티션(학과·기업 제외)', (select count(*) from pg_class c where relnamespace='svc'::regnamespace and relispartition and relkind='r' and relname !~ '^(department|company)_[ab]$' and not exists (select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='f')), 0);
 select t.eq('반대 슬롯을 가리키는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relispartition and right(c.relname,2) <> right(f.relname,2)), 0);

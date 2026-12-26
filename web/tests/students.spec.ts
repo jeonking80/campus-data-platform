@@ -155,7 +155,7 @@ for (const [role, account] of Object.entries(VIEWERS) as [Exclude<Viewer, 'STUDE
       const want = all.filter(keep)
       await expect(page.locator('#found'), `${q} ${department} ${status}`).toContainText(`학생 ${want.length}명`)
       await expect(page.getByLabel('이름 또는 학번')).toHaveValue(q.trim())
-      await page.reload() // 사람 수가 같은 앞의 결과를 읽지 않게 한다
+      await expect.poll(async () => (await table(page, '학생 목록 표')).slice(1), `${q} ${department} ${status}`).toEqual(want.slice(0, 50).map(line)) // 사람 수가 같은 앞의 결과를 읽지 않게 한다
       expect(await read(), `${q} ${department} ${status}`).toEqual(want.map(line))
     }
   })
@@ -200,6 +200,27 @@ test('ROL-05 내려받은 파일은 목록과 같은 행과 열이고, 받은 �
     const saved = page.waitForEvent('download')
     await page.getByRole('button', { name: '엑셀로 내려받기' }).click()
     expect(open(readFileSync(await (await saved).path())).slice(1).map((row) => row[1])).toEqual([[name, 's']])
+  }
+})
+
+test('체험 계정의 내려받기 한도를 넘으면 이유를 알리고 목록으로 돌아간다', async ({ page, request }) => {
+  await sql(`insert into svc.user_account (university_id, issuer, subject, role) values (9, 'demo:FAILED', 'CAREER_STAFF', 'CAREER_STAFF') on conflict do nothing`)
+  const account = { issuer: 'demo:FAILED', subject: 'CAREER_STAFF' }
+  await request.post(`${SELF}/students/download`, { headers: { origin: SELF, cookie: `session=${await login(account)}` } }) // 볼 학생이 없으면 기록할 것도 없어 한도와 관계없다
+  const slot = (await sql('select active_slot from svc.published_state'))[0].active_slot
+  const key = '99999999-9999-4999-8999-999999999999'
+  try {
+    await sql(`insert into svc.department (slot, university_id, department_key, name, college) values ($1, 9, '010', '학과', '단과대')`, [slot])
+    await sql(`insert into svc.student (slot, university_id, student_key, department_key, status_code, admission_year) values ($1, 9, $2, '010', 'GRADUATED', 2020)`, [slot, key])
+    await sql(`insert into svc.student_scope (slot, university_id, student_key, career_scope, project_scope) values ($1, 9, $2, true, false)`, [slot, key])
+    await page.context().addCookies([cookie(await login(account))])
+    await page.goto('/students?status=GRADUATED')
+    await page.getByRole('button', { name: '엑셀로 내려받기' }).click()
+    await expect(page).toHaveURL('/students?status=GRADUATED&limited=1')
+    await expect(page.locator('p[role=alert]')).toContainText('한 시간에 내려받을 수 있는 양')
+    await expect(page.locator('#found')).toContainText('학생 1명')
+  } finally {
+    for (const t of ['student_scope', 'student', 'department']) await sql(`delete from svc.${t} where university_id = 9`)
   }
 })
 
