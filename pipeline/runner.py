@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .career import parse_pages
 from .gate import Mismatch, RefineFailed
 from .ops import AlreadyFinished, LockLost
 from .raw import BUCKET, ROW_NO, RawRun, prefix
@@ -38,12 +39,13 @@ class Collected:
 
 
 class Runner:
-    def __init__(self, univ, ops, raw_client, haksa, lms, inbox, process, known=None, clock=None):
+    def __init__(self, univ, ops, raw_client, haksa, lms, inbox, process, known=None, clock=None, career=None):
         """haksa, lms: 읽기 전용 DB 연결 정보. inbox: 취업 파일과 엑셀이 들어오는 폴더.
         process(원천, Collected): 'ACCEPTED'나 'BLOCKED'를 돌려준다. 예외가 나면 실패로 기록한다.
-        known(원천, 기준일): 그 기준일의 상태에 있는 {표: {키: 수정 시각}}. 전체 키 대조에서만 부른다"""
+        known(원천, 기준일): 그 기준일의 상태에 있는 {표: {키: 수정 시각}}. 전체 키 대조에서만 부른다.
+        career: 취업관리 시스템의 API. 없으면 inbox의 CSV를 읽는다"""
         self.univ, self.ops, self.raw, self.haksa, self.lms, self.inbox = univ, ops, raw_client, haksa, lms, inbox
-        self.process, self.known, self.clock = process, known, clock or Clock()
+        self.process, self.known, self.clock, self.career = process, known, clock or Clock(), career
 
     # ── 대학 하나의 하루 ───────────────────────────────────
     def run_day(self, as_of, recollect=(), key_check=False):
@@ -238,7 +240,11 @@ class Runner:
     def _collect(self, source, as_of, run_id, window, known, key_check):
         run = RawRun(self.raw, source, self.univ.code, as_of, run_id)
         tables = SOURCES[source]
-        if source == "EMPLOYMENT":
+        if source == "EMPLOYMENT" and self.career:
+            file = self._retry(run_id, self.career.receive)
+            self._keep_original(run_id, run, file)
+            extract = parse_pages(file.body, self.univ.code)
+        elif source == "EMPLOYMENT":
             folder = self.inbox / self.univ.code / "employment"
             body, manifest = self._retry(run_id, lambda: (receive(folder / "employment.csv"), receive(folder / "manifest.json")))
             self._keep_original(run_id, run, body, manifest=manifest)

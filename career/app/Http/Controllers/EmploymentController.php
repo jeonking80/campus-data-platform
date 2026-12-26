@@ -31,7 +31,7 @@ class EmploymentController
     public function store(Request $request)
     {
         $key = $request->validate(['student_no' => 'required|string|max:12', 'survey_year' => 'required|integer|between:2000,2100']);
-        $details = $this->details($request);
+        $details = $this->details($request) + ['company_name' => null, 'work_sido' => null, 'employed_on' => null];     // 보내지 않은 항목도 비교한다
         // 같은 학생의 같은 조사연도가 이미 있는지는 DB의 유일 조건이 판단한다. 있으면 저장하지 않고 그 행을 받는다
         $saved = $request->user()->employments()->createOrFirst($key, $details);
         if (! $saved->wasRecentlyCreated && $saved->only(array_keys($details)) !== $details) {

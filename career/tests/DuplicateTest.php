@@ -19,6 +19,7 @@ class DuplicateTest extends TestCase
     {
         $this->actingAs($this->staff())->post('/employments', self::INPUT);
         $this->post('/employments', ['company_name' => '가상산업0002'] + self::INPUT)->assertSessionHasErrors('student_no');
+        $this->post('/employments', array_diff_key(self::INPUT, ['company_name' => 1]))->assertSessionHasErrors('student_no');     // 항목을 아예 빼고 보낸 요청
         $this->assertSame(['가상산업0001'], array_column($this->saved(), 'company_name'));
     }
 
@@ -30,14 +31,15 @@ class DuplicateTest extends TestCase
         // 두 요청이 모두 저장 직전까지 온 뒤에 풀어 주므로, 코드에서 먼저 찾아보는 것만으로는 막을 수 없다
         $children = [$this->register($staff), $this->register($staff)];
         $waiting = "select count(*) as n from pg_locks where relation = 'employments'::regclass and not granted";
-        for ($i = 0; $i < 100 && DB::selectOne($waiting)->n < 2; $i++) {
+        for ($i = 0; $i < 100 && ($waited = DB::selectOne($waiting)->n) < 2; $i++) {
             usleep(50_000);
         }
-        $this->assertSame(2, DB::selectOne($waiting)->n);
-        DB::commit();
+        DB::commit();                                                           // 기다리지 않았어도 먼저 풀어 자식이 끝나게 한다
         foreach ($children as $child) {
             $this->assertSame('302', stream_get_contents($child));
+            pcntl_wait($status);
         }
+        $this->assertSame(2, $waited);
         $this->assertCount(1, $this->saved());
     }
 

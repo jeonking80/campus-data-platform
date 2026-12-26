@@ -13,7 +13,8 @@ class University:
     code: str
     name: str
     sido: str                   # 소재지의 시·도 코드
-    employment_encoding: str
+    employment_source: str      # api(취업관리 시스템의 API)나 csv(폴더에 들어오는 파일)
+    employment_encoding: str    # CSV의 문자 인코딩
 
     # 원천 DB에서 대학마다 따로 쓰는 스키마와 읽기 전용 계정
     @property

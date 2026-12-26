@@ -18,6 +18,11 @@ class AddStaff extends Command
 
             return self::FAILURE;
         }
+        if (User::where('login_id', $this->argument('login_id'))->where('university_code', '<>', $this->argument('university'))->exists()) {
+            $this->error('다른 대학의 담당자가 쓰는 아이디입니다.');
+
+            return self::FAILURE;
+        }
         $password = $this->secret('비밀번호 (12자 이상)');
         if (mb_strlen((string) $password) < 12) {
             $this->error('비밀번호는 12자 이상이어야 합니다.');

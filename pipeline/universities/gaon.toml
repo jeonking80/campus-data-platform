@@ -2,6 +2,7 @@
 id = 1
 code = "GAON"
 name = "가온대학교"
+employment_source = "api"
 employment_encoding = "utf-8"
 sido = "KR-26"
 

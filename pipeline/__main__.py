@@ -14,6 +14,7 @@ import pyarrow.fs
 from botocore.config import Config
 
 from . import lake, neon, ops, service_db, settings
+from .career import CareerApi
 from .process import GlueEngine, Processor
 from .publish import Publisher, PublishFailed, PublishRefused
 from .runner import DEPENDS, Runner
@@ -31,7 +32,8 @@ def build(env, univ, engine, inbox=settings.ROOT / ".local" / "inbox"):
     processor = Processor(univ, records, engine, refined)
     haksa = Oracle(user=f"{univ.code}_READER", password=env["ORACLE_READER_PASSWORD"], dsn=settings.oracle_dsn(env), schema=univ.haksa_schema)
     lms = Postgres(settings.postgres(env, "LMS_PORT", 5433, dbname="lms", user=f"{univ.code}_READER".lower(), password=env["LMS_READER_PASSWORD"]), univ.lms_schema)
-    return Runner(univ, records, raw, haksa, lms, inbox, processor, processor.known)
+    career = {"csv": None, "api": CareerApi(int(env.get("CAREER_PORT", 8000)), env[f"CAREER_API_{univ.code}_PASSWORD"])}[univ.employment_source]
+    return Runner(univ, records, raw, haksa, lms, inbox, processor, processor.known, career=career)
 
 
 def publish(env, univs, records, day):

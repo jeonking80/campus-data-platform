@@ -2,6 +2,7 @@
 id = 2
 code = "NURI"
 name = "누리대학교"
+employment_source = "csv"
 employment_encoding = "cp949"
 sido = "KR-48"
 

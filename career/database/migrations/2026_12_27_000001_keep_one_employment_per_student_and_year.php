@@ -22,7 +22,10 @@ return new class extends Migration
         DB::statement('alter table employments add constraint employments_one_per_year unique (university_code, student_no, survey_year)');
     }
 
-    /** 옮긴 중복을 원래 번호와 값으로 되돌린다. 그동안 쌓인 정정 이력은 남긴다 */
+    /**
+     * 옮긴 중복을 원래 번호와 값으로 되돌린다. 그동안 쌓인 정정 이력은 남긴다.
+     * migrate:rollback만 실행하면 함께 적용한 이력 표까지 지워지므로 --path로 이 파일만 지정한다
+     */
     public function down(): void
     {
         DB::statement('alter table employments drop constraint employments_one_per_year');

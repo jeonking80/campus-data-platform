@@ -1,3 +1,3 @@
 <?php
 
-return ['default' => 'file'];
+return ['default' => env('CACHE_STORE', 'file')];

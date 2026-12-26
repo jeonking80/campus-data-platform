@@ -26,7 +26,7 @@ class ExportEmployments extends Command
         fputcsv($out, self::COLUMNS, escape: '');
         $count = 0;
         foreach (Employment::where('university_code', $university)->orderBy('id')->lazy() as $e) {
-            fputcsv($out, [$e->id, $e->student_no, $e->survey_year, $e->outcome_code, $e->company_name, $e->work_sido, $e->employed_on, $e->updated_at->format('Y-m-d\TH:i:sP')], escape: '');
+            fputcsv($out, $e->record(), escape: '');
             $count++;
         }
         rewind($out);

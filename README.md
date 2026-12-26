@@ -17,6 +17,7 @@
 | [지표 정의서](docs/02_metric-definitions.md) | 지표 산식과 비공개 규칙 |
 | [시험 목록](docs/03_test-scenarios.md) | 단계별 시험과 기대 결과 |
 | [취업관리 시스템 분석](docs/04_career-analysis.md) | 가상의 기존 시스템의 구조와 문제점, 고치는 순서 |
+| [취업관리 시스템 API](docs/05_career-api.md) | 요청과 응답, 토큰, 수집기의 처리 |
 | [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md) | 실행한 시험과 실측값 |
 
 ## 로컬 실행
@@ -98,6 +99,16 @@ Oracle과 저장소까지 쓰는 전체 흐름은 `tests/local`에 있습니다.
 
 ```bash
 uv run python -m generator.load --set DAYS --day 2026-12-19
+```
+
+가온대의 취업 정보는 취업관리 시스템의 API로 받습니다. 아래 '취업관리 시스템'처럼 설치한 뒤 같은 날의 데이터를 넣고, 다른 터미널에서 서버를 켜 둡니다. PHP 없이 실행하려면 `pipeline/universities/gaon.toml`의 `employment_source`를 `"csv"`로 바꿉니다.
+
+```bash
+uv run python -m generator.career --set DAYS --day 2026-12-19
+```
+
+```bash
+php career/artisan serve
 ```
 
 ```bash
@@ -294,6 +305,12 @@ php career/artisan serve
 
 ```bash
 cd career && vendor/bin/phpunit
+```
+
+같은 데이터를 CSV와 API로 수집한 결과를 비교합니다. '로컬 실행'의 3번까지 마친 뒤 실행합니다.
+
+```bash
+uv run pytest tests/local/test_career.py
 ```
 
 ### 비밀번호 다시 만들기
