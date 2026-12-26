@@ -10,8 +10,10 @@ import { cookie, expect, GAON, login, NURI, OPERATOR, sql, test } from './help'
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
   await expect(page).toHaveURL('/login')
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: '가온대학교 대학 관리자' })).toBeFocused()
+  const first = page.getByRole('button', { name: '가온대학교 대학 관리자' })
+  const links = await page.locator('main a').count() // 함께 실행 중인 SSO 시험이 등록한 대학이 앞에 있을 수 있다
+  for (let i = 0; i <= links; i++) await page.keyboard.press('Tab')
+  await expect(first).toBeFocused()
   await page.keyboard.press('Tab')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL('/dashboard')
@@ -111,6 +113,11 @@ test('정하지 않은 계정, 다른 사이트에서 보낸 양식, 꺼 둔 체
   await page.goto(`${off}/login`)
   await expect(page.locator('.alert')).toHaveText('로그인할 방법이 아직 설정되지 않았습니다.')
   await expect(page.locator('.choices')).toHaveCount(0)
+  // SSO를 켜지 않은 서버는 로그인 서버로 보내지도, 돌아온 응답을 받지도 않는다
+  for (const path of ['/login/sso?issuer=https%3A%2F%2Fidp.example', '/login/callback?code=x&state=x']) {
+    const answer = await request.get(`${off}${path}`, { maxRedirects: 0 })
+    expect([answer.status(), answer.headers().location], path).toEqual([307, '/login?error=sso'])
+  }
 })
 
 test('접속을 나눠 써도 다른 대학의 값이 보이지 않는다', async ({ playwright }) => {

@@ -5,6 +5,7 @@ import { ssoEnabled } from '@/lib/sso'
 import { demoLogin } from './actions'
 
 export const metadata: Metadata = { title: '로그인' }
+export const dynamic = 'force-dynamic' // 고를 대학을 DB에서 읽으므로 빌드할 때 미리 만들지 않는다
 
 const ERRORS: Record<string, string> = {
   account: '이 계정으로 로그인하지 못했습니다. 계정이 없거나 사용이 중지됐습니다.',
