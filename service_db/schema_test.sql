@@ -323,13 +323,16 @@ commit;
 \echo '── CI 구조 검사'
 reset role;
 create view t.no_rls as select relname from pg_class where relnamespace='svc'::regnamespace and relkind in ('r','p') and relname<>'published_state' and not (relrowsecurity and relforcerowsecurity);
-create view t.no_policy as select relname from pg_class c where relnamespace='svc'::regnamespace and relkind in ('r','p') and not relispartition and relname<>'published_state' and has_table_privilege('app_user', c.oid, 'select')
-  and not exists (select 1 from pg_policy p where p.polrelid=c.oid and (select oid from pg_roles where rolname='app_user') = any (p.polroles) and p.polcmd in ('r','*'));
+create view t.no_policy as select relname, c.command from pg_class t, (values ('select','r'), ('insert','a'), ('update','w'), ('delete','d')) c(command, code), unnest(array['app_user','publisher']) a
+  where relnamespace='svc'::regnamespace and relkind in ('r','p') and not relispartition and relname<>'published_state' and has_table_privilege(a, t.oid, c.command)
+  and not exists (select 1 from pg_policy p where p.polrelid=t.oid and (select oid from pg_roles where rolname=a) = any (p.polroles) and p.polcmd::text in (c.code,'*'));
 select t.eq('RLS 강제가 빠진 테이블(파티션 포함, 예외 1개)', (select count(*) from t.no_rls), 0);
-select t.eq('앱이 읽을 권한은 있는데 정책이 없는 테이블', (select count(*) from t.no_policy), 0);
+select t.eq('앱과 게시 계정에 읽거나 쓸 권한은 있는데 정책이 없는 테이블', (select count(*) from t.no_policy), 0);
 begin;   -- 새 테이블에서 빠뜨리면 위의 두 검사가 찾는다
-  create table svc.memo (university_id int); grant select on svc.memo to app_user;
-  select t.eq('RLS를 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_rls where relname='memo'), 1), t.eq('정책을 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_policy where relname='memo'), 1) \g /dev/null
+  create table svc.memo (university_id int); grant select, insert on svc.memo to app_user;
+  select t.eq('RLS를 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_rls where relname='memo'), 1), t.eq('읽기와 쓰기 정책을 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_policy where relname='memo'), 2) \g /dev/null
+  create policy app_read on svc.memo for select to app_user using (false);
+  select t.eq('쓰기 정책만 빠뜨린 것도 찾음', (select count(*) from t.no_policy where relname='memo' and command='insert'), 1);
   alter table svc.memo enable row level security;
   select t.eq('RLS를 켜기만 하고 강제하지 않은 테이블을 찾음', (select count(*) from t.no_rls where relname='memo'), 1);
 rollback;
@@ -341,6 +344,7 @@ select t.eq('외래키가 없는 슬롯 파티션(학과·기업 제외)', (sele
 select t.eq('반대 슬롯을 가리키는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relispartition and right(c.relname,2) <> right(f.relname,2)), 0);
 select t.eq('슬롯 파티션에서 부모 파티션 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relkind='p'), 0);
 select t.eq('슬롯이 없는 테이블에서 슬롯 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and not c.relispartition and (f.relispartition or f.relkind='p')), 0);
+select t.eq('게시 계정에 권한이 있는 관리 테이블', (select count(*) from unnest(array['university','sso_config','user_account','access_log']) n where has_table_privilege('publisher', 'svc.'||n, 'select,insert,update,delete,truncate')), 0);
 select t.eq('RLS 우회 권한이 있는 런타임 계정', (select count(*) from pg_roles where rolname in ('app_user','publisher') and (rolsuper or rolbypassrls)), 0);
 
 \echo '── 실측: 두 슬롯을 모두 채운 크기와 조회 시간'

@@ -46,10 +46,10 @@ def allowed(scope, me, row, facts):
     return {
         "없음": lambda: False, "전체": lambda: True, "모든 대학": lambda: True, "소속 대학": lambda: mine,
         "본인": lambda: mine and me["person_key"] == row["student_key" if "student_key" in row else "professor_key"],
-        "담당 학생": lambda: mine and (me["person_key"], row["student_key"]) in facts["advising"],
+        "담당 학생": lambda: mine and (me["university_id"], me["person_key"], row["student_key"]) in facts["advising"],
         "졸업자·수료자·4학년": lambda: mine and (student["status_code"] in ("GRADUATED", "COMPLETED") or (student["status_code"], student["grade_level"]) == ("ENROLLED", 4)),
-        "실습 참여 학생": lambda: mine and row["student_key"] in facts["interns"],
-        "소속 학과": lambda: mine and row["department_key"] == facts["professor"].get(me["person_key"]),
+        "실습 참여 학생": lambda: mine and (me["university_id"], row["student_key"]) in facts["interns"],
+        "소속 학과": lambda: mine and row["department_key"] == facts["professor"].get((me["university_id"], me["person_key"])),
         "본인의 현재 배정": lambda: mine and row["professor_key"] == me["person_key"] and row["ended_on"] is None,
         "본인 조회": lambda: row["user_id"] == me["user_id"],
         "대학 관리자·데이터 운영자, 본인": lambda: row["user_id"] == me["user_id"] or row["role"] in ("UNIV_ADMIN", "DATA_OPERATOR"),
@@ -67,9 +67,9 @@ class Service:
         self.tables = {t: self.seen_by_owner(t) for tables in RESOURCES.values() for t in tables}
         self.facts = {
             "student": {(r["university_id"], r["student_key"]): r for r in self.tables["student"]},
-            "advising": {(r["professor_key"], r["student_key"]) for r in self.tables["advisor_assignment"] if r["ended_on"] is None},
-            "interns": {r["student_key"] for r in self.tables["internship"]},
-            "professor": {r["professor_key"]: r["department_key"] for r in self.tables["professor"]}}
+            "advising": {(r["university_id"], r["professor_key"], r["student_key"]) for r in self.tables["advisor_assignment"] if r["ended_on"] is None},
+            "interns": {(r["university_id"], r["student_key"]) for r in self.tables["internship"]},
+            "professor": {(r["university_id"], r["professor_key"]): r["department_key"] for r in self.tables["professor"]}}
 
     def seen_by_owner(self, table):
         return self.world.sql(f"select * from svc.{table}" + (f" where slot = '{self.active}'" if table in DETAIL else ""))
@@ -114,7 +114,7 @@ def service(tmp_path_factory):
             assert world.publish(day) == {"GAON": [], "NURI": []}
             world.grow()
         world.sql("insert into svc.sso_config (issuer, university_id, client_id) select * from unnest(%s::text[], %s::int[], %s::text[])", (list(ISSUER.values()), list(ISSUER), ["web"] * 3))
-        accounts = [(u.id, role, p) for c, u in UNIVS.items() for role in UNIV_ROLES for p in people[c].get(role, [None])] + [(None, "PLATFORM_ADMIN", None), (None, "DATA_OPERATOR", None), (None, "DATA_OPERATOR", None)]
+        accounts = [(u.id, role, p) for c, u in UNIVS.items() for role in UNIV_ROLES for p in people[c].get(role, [None])] + [(u.id, "UNIV_ADMIN", None) for u in UNIVS.values()] + [(None, r, None) for r in ("PLATFORM_ADMIN", "DATA_OPERATOR") * 2]     # 관리자는 동료가 있어야 서로의 권한을 볼 수 있다
         users = [world.sql("insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s) returning *", (u, ISSUER[u], f"user{i}", role, p))[0]
                  for i, (u, role, p) in enumerate(accounts)]
         for me in users:
@@ -232,6 +232,21 @@ def test_db07_write(service, role):
                     person = uuid.uuid4() if new in ("STUDENT", "PROFESSOR") else None
                     made = attempt(con, "insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, 'new', %s, %s) returning 1", (university, ISSUER[university], new, person))
                     assert bool(made) == manages(me, university, new), (me["subject"], university, new)
+            # 고칠 수 있는 계정이라도 만들 수 없는 역할이나 대학으로는 바꾸지 못한다
+            for user in (u for u in service.users if editable["user_account"][1](me, u)):
+                for university, roles in ((1, UNIV_ROLES), (2, UNIV_ROLES), (None, ("PLATFORM_ADMIN", "DATA_OPERATOR"))):
+                    for new in roles:
+                        person = uuid.uuid4() if new in ("STUDENT", "PROFESSOR") else None
+                        made = attempt(con, "update svc.user_account set university_id = %s, issuer = %s, role = %s, person_key = %s where user_id = %s returning 1", (university, ISSUER[university], new, person, user["user_id"]))
+                        assert bool(made) == manages(me, university, new), (me["subject"], user["subject"], university, new)
+            # 조건 없이 한꺼번에 바꾸면 조회 정책을 거치지 않으므로 수정 정책만으로 막아야 한다
+            for university, new in ((1, "UNIV_ADMIN"), (2, "UNIV_ADMIN"), (None, "PLATFORM_ADMIN"), (None, "DATA_OPERATOR")):
+                if not manages(me, university, new):
+                    try:
+                        with con.transaction(force_rollback=True):
+                            assert con.execute("update svc.user_account set university_id = %s, issuer = %s, role = %s, person_key = null", (university, ISSUER[university], new)).rowcount == 0, (me["subject"], university, new)
+                    except psycopg.errors.InsufficientPrivilege:
+                        pass
             # 열람 기록은 대학 소속 사용자가 자기 이름으로만 남긴다
             log = "insert into svc.access_log (university_id, user_id, role, student_key, resource) values (%s, %s, %s, gen_random_uuid(), 'x')"
             own = (me["university_id"] or 1, me["user_id"], role)
