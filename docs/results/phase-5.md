@@ -24,7 +24,7 @@
 | 1 | `16b4bd2` | 최초 버전. 가상의 기존 시스템 | 다음 커밋이 바로 올라와 취소됨 |
 | 2 | `0c5d910` | [분석 문서](../04_career-analysis.md)와 회귀 시험 6개. 앱 코드는 최초 버전과 같음 | [통과](https://github.com/jeonking80/campus-data-platform/actions/runs/51965805994) |
 | 3 | `d92bcd9` | 중복 등록을 재현하는 시험. 앱 코드는 최초 버전과 같음 | [실패](https://github.com/jeonking80/campus-data-platform/actions/runs/51966353587) (의도한 실패) |
-| 4 | 다음 커밋 | 유일 조건, 코드 수정, 기존 중복 정리, 정정 이력 | 통과해야 함 |
+| 4 | `7a41209` | 유일 조건, 코드 수정, 기존 중복 정리, 정정 이력 | [통과](https://github.com/jeonking80/campus-data-platform/actions/runs/51966913727) |
 
 ### 고친 것
 
