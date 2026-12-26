@@ -38,7 +38,8 @@ export const seesScores = (role: Role) => role === 'STUDENT' || role === 'PROFES
 export type Filter = { q: string; department: string; status: string }
 export type Listed = { student_key: string; student_no: string | null; full_name: string | null; department: string; status_code: string; grade_level: number | null; admission_year: number; graduated_on: string | null }
 
-export const cleanSearch = (text: unknown) => (typeof text === 'string' ? text.normalize('NFC').replace(/\p{Cc}/gu, '').trim().slice(0, 50) : '')
+/** 50자까지. 두 칸을 쓰는 글자(이모지 등)의 가운데를 자르면 쿠키에 담을 수 없으므로 글자 단위로 자른다 */
+export const cleanSearch = (text: unknown) => (typeof text === 'string' ? [...text.toWellFormed().normalize('NFC').replace(/\p{Cc}/gu, '').trim()].slice(0, 50).join('') : '')
 
 /** 목록과 내려받기가 함께 쓰는 열. 연락처와 성적은 넣지 않는다 */
 export const COLUMNS = ['학번', '이름', '학과', '학적 상태', '학년', '입학연도', '졸업일']

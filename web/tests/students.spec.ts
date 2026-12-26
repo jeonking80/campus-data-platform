@@ -173,6 +173,10 @@ test('ROL-05 내려받은 파일은 목록과 같은 행과 열이고, 받은 �
     const some = open(await (await download(request, user, { status: 'GRADUATED', department: '050' })).body())
     expect(some.length - 1).toBe(all.filter((s) => s.status === 'GRADUATED' && s.department_key === '050').length)
   }
+  // 게시하기 전의 대학에서 바로 요청하면 머리글만 있고, 파일 이름에 null이 들어가지 않는다
+  await sql(`insert into svc.user_account (university_id, issuer, subject, role) values (8, 'demo:EMPTY', 'CAREER_STAFF', 'CAREER_STAFF') on conflict do nothing`)
+  const empty = await download(request, { issuer: 'demo:EMPTY', subject: 'CAREER_STAFF' })
+  expect([empty.headers()['content-disposition'], open(await empty.body()).length]).toEqual(['attachment; filename="students.xlsx"', 1])
   // 화면의 단추로도, 찾는 말과 함께 받는다. '='로 시작하는 이름은 수식이 되지 않는다
   await page.context().addCookies([cookie(await login(CAREER))])
   for (const [q, name] of [['=1', '=1+1'], ['script', `<script>window.hacked = 1</script>&"'`]] as const) {
@@ -180,9 +184,10 @@ test('ROL-05 내려받은 파일은 목록과 같은 행과 열이고, 받은 �
     await page.getByLabel('이름 또는 학번').fill(q)
     await find(page)
     await expect(page.locator('#found')).toContainText('학생 1명')
+    await page.context().clearCookies({ name: 'student-search' }) // 다른 탭에서 찾는 말을 지웠다. 그래도 이 화면에 보이는 것만 받는다
     const saved = page.waitForEvent('download')
     await page.getByRole('button', { name: '엑셀로 내려받기' }).click()
-    expect(open(readFileSync(await (await saved).path()))[1]?.[1]).toEqual([name, 's'])
+    expect(open(readFileSync(await (await saved).path())).slice(1).map((row) => row[1])).toEqual([[name, 's']])
   }
 })
 
@@ -340,6 +345,25 @@ test('ROL-04 ROL-09 기록하지 못하면 보여주지 않고, 오류와 서버
   const log = readFileSync(process.env.SERVER_LOG as string, 'utf8')
   expect(log).toContain('DB 오류 P0001') // 관리자는 종류를 알 수 있다
   for (const secret of [no, name, 'NO-GAON', 'NO-NURI', '이름GAON', '이름NURI', 'example.invalid', '000-1234', 'svc.', 'insert into', 'select ', key]) expect(log.includes(secret), secret).toBe(false)
+})
+
+test('길거나 잘린 글자를 찾아도 오류가 나지 않고, 50자까지만 쓴다', async ({ page, as }) => {
+  await as(CAREER, '/students')
+  await page.waitForLoadState('networkidle')
+  const box = page.getByLabel('이름 또는 학번')
+  await box.evaluate((e) => e.removeAttribute('maxlength'))
+  for (const [q, kept] of [[`${'a'.repeat(49)}😀`, `${'a'.repeat(49)}😀`], ['😀'.repeat(60), '😀'.repeat(50)], ['가'.repeat(5000), '가'.repeat(50)]] as const) {
+    await box.fill(q)
+    await find(page)
+    await expect(page.locator('#found')).toContainText('학생 0명')
+    await expect(box).toHaveValue(kept)
+    await box.evaluate((e) => e.removeAttribute('maxlength'))
+  }
+})
+
+test('프록시 뒤에서는 브라우저가 연 주소와 비교한다', async ({ request }) => {
+  const go = async (origin: string) => (await download(request, CAREER, { status: 'WITHDRAWN' }, { origin, 'x-forwarded-host': 'public.example' })).status()
+  expect([await go('https://public.example'), await go('https://other.example'), await go(SELF)]).toEqual([200, 403, 403])
 })
 
 test('찾는 이름은 주소에 남지 않고, 로그아웃하거나 다른 사람이 로그인하면 지워진다', async ({ page, context }) => {

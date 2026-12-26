@@ -84,6 +84,7 @@ export default async function Students({ searchParams }: { searchParams: Promise
               </h2>
               {total > 0 && (
                 <form action="/students/download" method="post">
+                  <input type="hidden" name="q" value={filter.q} />
                   <input type="hidden" name="department" value={filter.department} />
                   <input type="hidden" name="status" value={filter.status} />
                   <button className="button" type="submit">
