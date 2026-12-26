@@ -26,17 +26,18 @@ def main():
 
 
 def web_env():
-    """화면이 읽는 설정. 앱 계정의 접속 주소와 서명 키, 로그인 서버에서 돌아올 주소만 준다"""
-    path, app = ROOT / "web" / ".env.local", "APP_URL=http://localhost:3000\n"
+    """화면이 읽는 설정. 앱 계정의 접속 주소와 서명 키, 로그인 서버에서 돌아올 주소, 올린 엑셀을 둘 폴더(저장소에서의 위치)만 준다"""
+    path, more = ROOT / "web" / ".env.local", {"APP_URL": "http://localhost:3000", "INDUSTRY_INBOX": ".local/inbox"}
     if path.exists():
-        text = path.read_text(encoding="utf-8")
-        if "APP_URL=" not in text:                          # SSO를 만들기 전의 파일
-            path.write_text(text.rstrip("\n") + "\n" + app, encoding="utf-8")
-            print("더했습니다: web/.env.local의 APP_URL")
+        for name, value in more.items():                    # 그 기능을 만들기 전의 파일
+            text = path.read_text(encoding="utf-8")
+            if f"{name}=" not in text:
+                path.write_text(f"{text.rstrip()}\n{name}={value}\n", encoding="utf-8")
+                print(f"더했습니다: web/.env.local의 {name}")
         return
     env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if "=" in line)
     url = f"postgresql://app_user:{env['APP_USER_PASSWORD']}@127.0.0.1:{env.get('SERVICE_PORT', 5434)}/svc"
-    write(path, f"DATABASE_URL={url}\nSESSION_SECRET={secrets.token_hex(32)}\nDEMO_LOGIN=1\n{app}", 0o600)
+    write(path, f"DATABASE_URL={url}\nSESSION_SECRET={secrets.token_hex(32)}\nDEMO_LOGIN=1\n" + "".join(f"{k}={v}\n" for k, v in more.items()), 0o600)
     print("만들었습니다: web/.env.local")
 
 

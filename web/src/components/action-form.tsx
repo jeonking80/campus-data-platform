@@ -1,7 +1,7 @@
 'use client'
 
 import { type ReactNode, useActionState } from 'react'
-import type { Result } from '@/app/(app)/admin/actions'
+import type { Result } from '@/lib/result'
 
 /** 저장한 결과를 아래에 알리는 양식. 거부되면 적은 값을 그대로 둔다 */
 export function ActionForm({ action, submit, disabled, label, children }: { action: (before: Result, form: FormData) => Promise<Result>; submit: string; disabled: boolean; label: string; children?: ReactNode }) {

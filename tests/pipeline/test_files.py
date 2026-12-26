@@ -1,10 +1,11 @@
-"""파일 원천: 취업 CSV(COL-03~05, COL-16)와 산학협력 엑셀(COL-15, COL-17)"""
+"""파일 원천: 취업 CSV(COL-03~05, COL-16)와 산학협력 엑셀(COL-15, COL-17, KPI-02~04)"""
 import hashlib
 import io
 import json
 import zipfile
 from datetime import date
 
+import openpyxl
 import pytest
 
 from harness import ROWS, World, employment_csv, put_employment, put_industry, workbook
@@ -12,7 +13,8 @@ from generator import inject, write
 from generator.clean import Builder
 from generator.reference import UNIVERSITIES
 from pipeline import settings
-from pipeline.sources import SOURCES, SourceRejected, parse_employment, parse_industry, text
+from pipeline.industry import submit
+from pipeline.sources import MAX_EXCEL, MAX_UNZIPPED, SOURCES, SourceRejected, parse_employment, parse_industry, text
 
 DAY = date(2026, 12, 23)
 def test_col03_cp949(pg, lms, tmp_path):
@@ -109,7 +111,7 @@ def test_col15_no_new_industry_file(world):
 
 
 def test_rejected_industry_file_leaves_the_last_one_usable(world):
-    """새 파일이 거부된 날에도 마지막 파일을 오늘 기준으로 검사한 결과가 있다"""
+    """KPI-02: 새 파일이 거부된 날에도 마지막 파일을 오늘 기준으로 검사한 결과가 있다"""
     put_industry(world, workbook())
     assert world.run("INDUSTRY", date(2026, 12, 22)) == "ACCEPTED"
     put_industry(world, b"broken")
@@ -121,6 +123,7 @@ def test_rejected_industry_file_leaves_the_last_one_usable(world):
     lambda b: b.remove(b["활동"]), lambda b: b.create_sheet("메모"), lambda b: b["기업"].cell(1, 3, "지역"),
     lambda b: b["기업"].cell(1, 6, "비고"), lambda b: b["기업"].cell(2, 6, "제목 없는 열"), lambda b: b["사업목표"].delete_cols(6)))
 def test_col17_wrong_layout_rejects_file(world, change):
+    """KPI-02"""
     put_industry(world, workbook(change))
     assert world.run("INDUSTRY", DAY) == "FAILED"
     run = world.last("INDUSTRY")
@@ -140,6 +143,43 @@ def test_damaged_sheet_is_rejected():
             target.writestr(name, source.read(name)[:-30 if name == "xl/worksheets/sheet2.xml" else None])
     with pytest.raises(SourceRejected, match="읽을 수 없음"):
         parse_industry(out.getvalue())
+
+
+def repack(change):
+    """양식 파일의 속을 바꾼 엑셀. change: {압축 파일 안의 이름: 내용} -> 바꿀 내용"""
+    with zipfile.ZipFile(io.BytesIO(workbook())) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, data in {**parts, **change(parts)}.items():
+            target.writestr(name, data)
+    return out.getvalue()
+
+
+NOT_ALLOWED = {
+    "엑셀이 아님": (lambda: "기업번호,기업명\nC-0001,가상산업".encode(), "읽을 수 없음"),
+    "이름만 엑셀인 압축 파일": (lambda: repack(lambda p: {"[Content_Types].xml": b""}), "읽을 수 없음"),
+    "매크로": (lambda: repack(lambda p: {"xl/vbaProject.bin": b"macro"}), "매크로"),
+    "10MB 초과": (lambda: workbook() + b"\0" * MAX_EXCEL, "10MB"),
+    "압축을 풀면 100MB 초과": (lambda: repack(lambda p: {"xl/media/image1.png": bytes(MAX_UNZIPPED)}), "100MB"),
+}
+
+
+@pytest.mark.parametrize("body, reason", NOT_ALLOWED.values(), ids=NOT_ALLOWED)
+def test_kpi04_files_not_allowed(tmp_path, body, reason):
+    """올리기에서 거부하고, 먼저 받아 둔 파일은 그대로다"""
+    first = workbook()
+    assert submit(first, "GAON", tmp_path) == {"COMPANY": 1, "COMPANY_ACTIVITY": 1, "INTERNSHIP": 1, "KPI_TARGET": 1}
+    with pytest.raises(SourceRejected, match=reason):
+        submit(body(), "GAON", tmp_path)
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == {tmp_path / "GAON" / "industry" / "industry.xlsx": first}
+
+
+def test_kpi03_formula_uses_saved_value():
+    """수식이 있는 칸은 엑셀이 마지막으로 계산해 저장한 값을 읽는다. 오류값은 test_excel_details와 정제 시험이 본다"""
+    body = repack(lambda p: {"xl/worksheets/sheet4.xml": p["xl/worksheets/sheet4.xml"].replace(b"<v>50</v>", b"<f>25*2</f><v>50</v>")})
+    assert openpyxl.load_workbook(io.BytesIO(body))["사업목표"]["D2"].value == "=25*2"
+    assert parse_industry(body).rows["KPI_TARGET"] == [(1, "2026", "COMPANY_COUNT", "1", "50", "2023", "40")]
 
 
 def test_excel_details():

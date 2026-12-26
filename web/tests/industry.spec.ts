@@ -143,6 +143,9 @@ for (const user of [PROJECT, GAON])
 test('KPI-08 취업으로 만든 지표는 목표의 원천인 산학협력 파일도 함께 보여준다', async ({ page, as }) => {
   await as(PROJECT, '/industry/LOCAL_SETTLE_RATE?year=2026')
   expect((await table(page, '이 값을 만든 원천 표')).slice(1).map((r) => r.slice(0, 2))).toEqual([['학사', '실적'], ['취업 등록', '실적'], ['산학협력 실적', '목표']])
+  // 고른 연도에 목표가 없으면 쓰지 않은 원천이다
+  await page.goto('/industry/LOCAL_SETTLE_RATE?year=2025')
+  expect((await table(page, '이 값을 만든 원천 표')).slice(1).map((r) => r.slice(0, 2))).toEqual([['학사', '실적'], ['취업 등록', '실적']])
 })
 
 test('KPI-08 실행 기록이 지워진 게시는 기록이 없다고 알려준다', async ({ page, as }) => {

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), *(str(ROOT / "tests" / t) for t in ("unit", "refine", "pipeline", "metrics", "publish"))]
 
 from pipeline import service_db  # noqa: E402
+from harness import workbook  # noqa: E402
 from school import DAYS, UNIVS, World, temporary  # noqa: E402
 
 
@@ -143,12 +144,14 @@ def seed(admin, name, ops_login, folder):
 def main():
     with temporary() as (admin, name, ops_login), tempfile.TemporaryDirectory() as folder:
         seed(admin, name, ops_login, Path(folder))
+        Path(folder, "실적.xlsx").write_bytes(workbook())
         login, password = f"{name}_web", secrets.token_hex(16)
         with psycopg.connect(**admin, autocommit=True) as con:      # 실제 app_user의 비밀번호는 바꾸지 않는다
             con.execute(f"create role {login} login password '{password}' in role app_user")
         url = "postgresql://{user}:{password}@{host}:{port}/{dbname}".format
         env = {**os.environ, "DATABASE_URL": url(**{**admin, "user": login, "password": password, "dbname": name}), "TEST_ADMIN_URL": url(**{**admin, "dbname": name}),
-               "SESSION_SECRET": secrets.token_hex(32), "DEMO_LOGIN": "1", "SERVER_LOG": f"{folder}/server.log", "PYTHON": sys.executable}
+               "SESSION_SECRET": secrets.token_hex(32), "DEMO_LOGIN": "1", "SERVER_LOG": f"{folder}/server.log", "PYTHON": sys.executable,
+               "INDUSTRY_INBOX": f"{folder}/inbox", "INDUSTRY_FILE": f"{folder}/실적.xlsx"}
         try:
             return subprocess.run(["npx", "playwright", "test", *sys.argv[1:]], cwd=ROOT / "web", env=env).returncode
         finally:

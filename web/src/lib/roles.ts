@@ -12,6 +12,7 @@ export type Role = keyof typeof ROLES
 
 export const DASHBOARD = { href: '/dashboard', name: '통합 대시보드' }
 export const INDUSTRY = { href: '/industry', name: '산학협력 성과' }
+export const UPLOAD = { href: '/industry/upload', name: '실적 파일 올리기' }
 export const OPERATIONS = { href: '/operations', name: '데이터 운영' }
 export const STUDENTS = { href: '/students', name: '학생 관리' }
 export const MINE = { href: '/students', name: '내 정보' }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { ROLES } from '@/lib/roles'
+import { xlsx } from '@/lib/xlsx'
 import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, PROJECT, sql, STUDENT, table, test } from './help'
 
 const SELF = 'http://localhost:3101'
@@ -74,6 +75,7 @@ const ROUTES: Record<string, string[]> = {
   '/login/callback': Array(8).fill(SSO),
   '/dashboard': [LOGIN, '307 /students', '200 취업률', '200 취업률', '200 취업률', '200 취업률', '307 /admin', '307 /operations'],
   '/industry': [LOGIN, ...Array(3).fill(INDUSTRY), '200 목표 대비 실적', '200 목표 대비 실적', INDUSTRY, INDUSTRY],
+  '/industry/upload': [LOGIN, ...Array(3).fill(INDUSTRY), '200 산학협력 실적 엑셀 (.xlsx', '200 파일은 사업단 담당자가 올립니다', INDUSTRY, INDUSTRY],
   '/industry/[metric]': [LOGIN, ...Array(3).fill(NONE), '200 이 값을 만든 원천', '200 이 값을 만든 원천', NONE, NONE],
   '/operations': [LOGIN, ...Array(4).fill('200 이 화면은 대학 관리자와 데이터 운영자만'), '200 격리 사유', '200 이 화면은 대학 관리자와 데이터 운영자만', '200 격리 사유'],
   '/students': [LOGIN, '307 /students/KEY', ...Array(3).fill('200 엑셀로 내려받기'), ...Array(3).fill('200 이 화면은 교수, 취업지원 담당자, 사업단 담당자만')],
@@ -93,7 +95,7 @@ test('ROL-03 모든 주소가 역할마다 정한 답을 하고, 볼 수 없는 
   const built = Object.entries<string>(JSON.parse(readFileSync('.next/app-path-routes-manifest.json', 'utf8'))).map(([, path]) => path)
   expect(built.filter((p) => !p.startsWith('/_') && p !== '/icon.svg').sort()).toEqual(Object.keys(ROUTES).sort())
   const actions = Object.values<any>(JSON.parse(readFileSync('.next/server/server-reference-manifest.json', 'utf8')).node)
-  expect(actions.map((a) => a.exportedName).sort()).toEqual(['addAccount', 'addIssuer', 'addUniversity', 'changeRole', 'demoLogin', 'editIssuer', 'editUniversity', 'logout', 'renameAccount', 'search', 'searchAccounts', 'setActive'])
+  expect(actions.map((a) => a.exportedName).sort()).toEqual(['addAccount', 'addIssuer', 'addUniversity', 'changeRole', 'demoLogin', 'editIssuer', 'editUniversity', 'logout', 'renameAccount', 'search', 'searchAccounts', 'setActive', 'submitIndustry'])
   const { key } = await named('<script>')
   const [{ user_id: id }] = await sql(`select user_id from svc.user_account where issuer = 'demo:GAON' and subject = 'UNIV_ADMIN'`)
   const everyone = [...(await students(null)), ...(await students(null, 2))]
@@ -170,6 +172,11 @@ test('ROL-05 없는 쪽이나 조건을 적어도 볼 수 있는 학생만 나�
     await expect(page.locator('#found')).toContainText(`학생 ${all.length}명`)
     expect((await table(page, '학생 목록 표'))[1], query).toEqual(line(all[first]))
   }
+})
+
+test('KPI-05 수식으로 시작하는 글자는 내려받은 엑셀에서도 글자다', () => {
+  const risky = ['=1+1', '+1', '-1', '@SUM(1)']
+  expect(open(xlsx('시험', [risky]))).toEqual([risky.map((v) => [v, 's'])])
 })
 
 test('ROL-05 내려받은 파일은 목록과 같은 행과 열이고, 받은 학생을 모두 기록한다', async ({ page, request }) => {

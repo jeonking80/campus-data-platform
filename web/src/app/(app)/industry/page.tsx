@@ -7,7 +7,7 @@ import { asCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
 import { LEVELS, progress, SHOWN } from '@/lib/industry'
 import type { MetricCode } from '@/lib/metrics'
-import { INDUSTRY, screens } from '@/lib/roles'
+import { INDUSTRY, screens, UPLOAD } from '@/lib/roles'
 
 export const metadata: Metadata = { title: INDUSTRY.name }
 
@@ -41,6 +41,9 @@ export default async function Industry({ searchParams }: { searchParams: Promise
     <>
       <h1>{INDUSTRY.name}</h1>
       <ReleaseStatus release={status} version={rows[0]?.formula_version} />
+      <p>
+        <Link href={UPLOAD.href}>{UPLOAD.name}</Link>
+      </p>
       {year === undefined ? (
         <p className="empty">보여줄 실적이 없습니다. 처음 게시하면 여기에 나타납니다.</p>
       ) : (

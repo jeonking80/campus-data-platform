@@ -92,6 +92,17 @@ export const known = (code: string): code is MetricCode => (ALL as string[]).inc
 
 export type Origins = { run_id: string; source_code: string; day: string; ended_at: Date | null; read_count: number | null; valid_count: number | null; quarantined_count: number | null }[]
 
+export type Check = { run_id: string; day: string; status: string; error_code: string | null; read_count: number | null; valid_count: number | null; quarantined_count: number | null }
+
+/** 산학협력 파일의 최근 검사 */
+export async function checks(db: PoolClient): Promise<Check[]> {
+  const { rows } = await db.query(
+    `select run_id, as_of_date as day, status, error_code, read_count, valid_count, quarantined_count
+     from svc.pipeline_run where university_id = svc.ctx_university() and source_code = 'INDUSTRY' order by started_at desc, run_id desc limit 5`,
+  )
+  return rows
+}
+
 /** 지금 보이는 게시에 쓴 실행 가운데 이 원천들의 것 */
 export async function origins(db: PoolClient, sources: string[]): Promise<Origins> {
   const { rows } = await db.query(

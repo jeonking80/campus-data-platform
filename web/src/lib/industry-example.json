@@ -1,0 +1,16 @@
+{
+  "tables": [
+    {"source_table": "COMPANY", "read_count": 5, "valid_count": 2, "quarantined_count": 3},
+    {"source_table": "COMPANY_ACTIVITY", "read_count": 3, "valid_count": 2, "quarantined_count": 1},
+    {"source_table": "INTERNSHIP", "read_count": 4, "valid_count": 2, "quarantined_count": 2},
+    {"source_table": "KPI_TARGET", "read_count": 2, "valid_count": 2, "quarantined_count": 0}
+  ],
+  "items": [
+    {"source_table": "COMPANY", "row_no": 3, "column_name": null, "reason_code": "DUPLICATE_CONFLICT"},
+    {"source_table": "COMPANY", "row_no": 4, "column_name": null, "reason_code": "DUPLICATE_CONFLICT"},
+    {"source_table": "COMPANY", "row_no": 5, "column_name": "협약시작일", "reason_code": "TYPE_INVALID"},
+    {"source_table": "COMPANY_ACTIVITY", "row_no": 3, "column_name": "기업번호", "reason_code": "PARENT_QUARANTINED"},
+    {"source_table": "INTERNSHIP", "row_no": 3, "column_name": "학번", "reason_code": "STUDENT_NOT_FOUND"},
+    {"source_table": "INTERNSHIP", "row_no": 4, "column_name": "종료일", "reason_code": "PERIOD_INVALID"}
+  ]
+}

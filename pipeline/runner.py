@@ -10,7 +10,7 @@ from pathlib import Path
 from .gate import Mismatch, RefineFailed
 from .ops import AlreadyFinished, LockLost
 from .raw import BUCKET, ROW_NO, RawRun, prefix
-from .sources import (INCREMENTAL, KST, SOURCES, SourceRejected, SourceUnavailable, Window, error_number, midnight_after, parse_employment, parse_industry,
+from .sources import (INCREMENTAL, KST, SOURCES, SourceRejected, SourceUnavailable, Window, error_number, industry_path, midnight_after, parse_employment, parse_industry,
                       read_database, receive)
 
 log = logging.getLogger(__name__)
@@ -266,7 +266,7 @@ class Runner:
         self.ops.update(run_id, file_sha256=file.sha256, file_received_at=file.received_at)
 
     def _industry_path(self):
-        return self.inbox / self.univ.code / "industry" / "industry.xlsx"
+        return industry_path(self.inbox, self.univ.code)
 
     def _late_file(self, source, last):
         """마지막 엑셀을 다시 쓴 날에 뒤늦게 새 엑셀이 올라왔는지"""

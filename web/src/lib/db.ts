@@ -21,7 +21,7 @@ const shared = globalThis as { pool?: Pool }
 
 function pool(): Pool {
   if (!shared.pool) {
-    shared.pool = new Pool({ connectionString: setting('DATABASE_URL'), max: 5, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 })
+    shared.pool = new Pool({ connectionString: setting('DATABASE_URL'), max: 5, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000, keepAlive: true })
     attachDatabasePool(shared.pool) // Vercel이 함수를 멈추기 전에 쉬는 접속을 닫는다. 다른 곳에서는 아무 일도 하지 않는다
     // 쉬고 있던 접속이 끊긴 것. 다음 요청이 새로 접속한다
     shared.pool.on('error', () => console.error('쉬고 있던 DB 접속이 끊어짐'))

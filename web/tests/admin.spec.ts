@@ -142,7 +142,7 @@ test('ROL-10 ROL-03 저장 기능은 정한 역할만 쓸 수 있고, 체험 계
   const server = createServer((_, response) => { asked++; response.writeHead(500).end() })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  expect(manifest.map(([, a]) => a.exportedName).filter((n) => !['demoLogin', 'logout', 'search', 'searchAccounts'].includes(n)).sort()).toEqual(Object.keys(COMMANDS).sort())
+  expect(manifest.map(([, a]) => a.exportedName).filter((n) => !['demoLogin', 'logout', 'search', 'searchAccounts', 'submitIndustry'].includes(n)).sort()).toEqual(Object.keys(COMMANDS).sort())
   const state = () => sql(`select (select jsonb_agg(u order by user_id) from svc.user_account u where user_id = $1 or display_name = '시험 거부') as accounts,
     (select jsonb_agg(s order by issuer) from svc.sso_config s where issuer like 'https://idp.example/%') as issuers, (select jsonb_agg(u) from svc.university u where university_id in (9, 66)) as universities`, [kept.id])
   const before = await state()

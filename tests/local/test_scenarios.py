@@ -1,12 +1,16 @@
-"""기획서의 시나리오 1과 2를 처음부터 끝까지 실행한다 (S1-1 ~ S1-4, S2-1 ~ S2-3, PUB-01, PUB-03).
-실제 원천에서 수집해 Glue로 정제하고 서비스 DB에 게시한다. 접근 키와 계정도 실제로 쓰는 것이다"""
+"""기획서의 시나리오 1, 2, 5를 처음부터 끝까지 실행한다 (S1-1 ~ S1-4, S2-1 ~ S2-3, PUB-01, PUB-03, KPI-01, KPI-06, KPI-08).
+실제 원천에서 수집해 Glue로 정제하고 서비스 DB에 게시한다. 접근 키와 계정도 실제로 쓰는 것이다.
+시나리오 5는 화면도 띄우므로 먼저 web 폴더에서 npm ci와 npm run build를 한다"""
 import json
+import os
 import secrets
 import shutil
+import subprocess
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
+import openpyxl
 import psycopg
 import pyarrow.parquet as pq
 import pytest
@@ -223,6 +227,52 @@ def test_scenario_2(stage):
     assert stage.counts(nuri) == answer(nuri, today) != before[0] and stage.values(nuri) != before[1] and stage.shown(nuri) == (today, "SUCCEEDED", [])
     assert (stage.counts(gaon), stage.values(gaon), gaon.runs(today)) == kept and stage.shown(gaon) == (today, "SUCCEEDED", [])
     size(stage)
+
+
+# ── 시나리오 5. 사업 목표 미달을 미리 안다 ──────────────────────
+
+def browse(stage, school, step, **given):
+    """시험용 DB를 읽는 화면을 띄우고 브라우저로 한 단계를 한다 (web/tests-scenario)"""
+    login = stage.login
+    env = {**os.environ, "DATABASE_URL": f"postgresql://app_user:{ENV['APP_USER_PASSWORD']}@{login['host']}:{login['port']}/{login['dbname']}", "SESSION_SECRET": secrets.token_hex(32),
+           "DEMO_LOGIN": "1", "INDUSTRY_INBOX": str(school.inbox), "SCENARIO": json.dumps({"file": "", "day": "", "run": "", "read": 0, "valid": 0, "students": 0, **given})}
+    done = subprocess.run(["npx", "playwright", "test", "-c", "scenario.config.ts", "-g", step], cwd=settings.ROOT / "web", env=env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_scenario_5(stage, tmp_path):
+    """사업단 담당자가 화면에서 올린 엑셀에 없는 학번 1건과 중복 기업 1건이 섞여 있고, 현장실습 참여 학생의 목표가 실적보다 훨씬 높다"""
+    yesterday, today = DAYS[-2:]
+    gaon = stage.schools["GAON"]
+    interns = """select numerator::int, target_value::int, achievement_level from svc.metric_progress m join svc.published_university using (release_id, university_id)
+                 where university_id = 1 and metric_code = 'INTERN_STUDENTS' and ref_year = 2026 and department_key = '*' and segment = '*'"""
+    stage.each(lambda s: deliver(s, "CLEAN", yesterday))
+    assert stage.each(lambda s: s.runner.run_day(yesterday)) == {u: GOOD for u in UNIVS} and stage.publish(yesterday) == {u: [] for u in UNIVS}
+    service_db.demo_accounts(stage.service, stage.service["dbname"], settings.universities().values())
+    counts, ((students, _, _),) = stage.counts(gaon), stage.sql(interns)
+    before = stage.sql("select read_count, valid_count, quarantined_count from svc.pipeline_run where source_code = 'INDUSTRY' and university_id = 1")
+    assert students > 0 and before[0][2] == 0
+
+    stage.each(lambda s: deliver(s, "CLEAN", today))
+    book = openpyxl.load_workbook(gaon.inbox / "GAON" / "industry" / "industry.xlsx")
+    book["기업"].append([c.value for c in book["기업"][2]])
+    first = [c.value for c in book["현장실습"][2]]
+    book["현장실습"].append(["I-99999", "2099999999", *first[2:]])
+    (goal,) = [r for r in book["사업목표"].iter_rows(min_row=2) if (r[0].value, r[1].value) == (2026, "INTERN_STUDENTS")]
+    goal[3].value = 100_000
+    book.save(tmp_path / "실적.xlsx")
+    browse(stage, gaon, "올리기", file=str(tmp_path / "실적.xlsx"))
+    assert (gaon.inbox / "GAON" / "industry" / "industry.xlsx").read_bytes() == (tmp_path / "실적.xlsx").read_bytes()
+
+    # 틀린 두 행만 격리하고, 나머지로 만든 결과는 어제와 같다
+    assert stage.each(lambda s: s.runner.run_day(today)) == {u: GOOD for u in UNIVS} and stage.publish(today) == {u: [] for u in UNIVS}
+    # 어제 파일을 오늘의 학생 명단으로 먼저 다시 검사하고(설계서 3장) 새 파일을 검사한다
+    again, (run, read, valid, bad) = stage.sql("select run_id, read_count, valid_count, quarantined_count from svc.pipeline_run where source_code = 'INDUSTRY' and university_id = 1 and as_of_date = %s order by started_at", today)
+    assert again[1:] == before[0]
+    assert (read, valid, bad) == (before[0][0] + 2, before[0][1], 2) and stage.counts(gaon) == counts
+    assert stage.sql("select source_table, reason_code from svc.quarantine_item where run_id = %s order by 1", run) == [("COMPANY", "DUPLICATE_EXACT"), ("INTERNSHIP", "STUDENT_NOT_FOUND")]
+    assert stage.sql(interns) == [(students, 100_000, "AT_RISK")]
+    browse(stage, gaon, "따라가기", day=today.isoformat(), run=run, read=read, valid=valid, students=students)
 
 
 def size(stage):

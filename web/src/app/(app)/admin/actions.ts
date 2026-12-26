@@ -5,13 +5,11 @@ import { redirect } from 'next/navigation'
 import { STAFF } from '@/lib/admin'
 import { tryCurrentUser } from '@/lib/current'
 import { DemoReadOnly } from '@/lib/db'
+import type { Result } from '@/lib/result'
 import type { Role } from '@/lib/roles'
 import { ACCOUNT_SEARCH, remember } from '@/lib/search'
 import { answers, isIssuer } from '@/lib/sso'
 import { SIDO } from '@/lib/students'
-
-/** 저장한 결과. 화면의 양식 아래에 보인다 */
-export type Result = { ok: boolean; message: string } | null
 
 const NOT_YOURS = '이 항목은 바꿀 수 없습니다.'
 /** DB가 거부한 이유 */

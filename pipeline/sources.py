@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import zipfile
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
@@ -14,6 +15,7 @@ import psycopg
 KST = timezone(timedelta(hours=9))
 OVERLAP = timedelta(days=3)         # 겹쳐 읽는 기간
 BATCH = 500
+MAX_EXCEL, MAX_UNZIPPED = 10 * 2**20, 100 * 2**20
 
 
 class SourceUnavailable(Exception):
@@ -263,9 +265,22 @@ def parse_employment(body, manifest_body, encoding, as_of):
     return Extract({table.name: [(i, *map(text, r)) for i, r in enumerate(rows, 1)]})
 
 
+def industry_path(inbox, code):
+    return inbox / code / "industry" / "industry.xlsx"
+
+
 def parse_industry(body):
     """시트나 열 이름이 양식과 다르면 파일 전체를 거부한다"""
+    if len(body) > MAX_EXCEL:
+        raise SourceRejected("10MB를 넘는 파일")
     try:
+        # 엑셀 파일은 압축 파일이다. 풀기 전에 적혀 있는 크기부터 본다. 파이썬은 적힌 크기까지만 푼다
+        with zipfile.ZipFile(io.BytesIO(body)) as parts:
+            entries = parts.infolist()
+        if sum(e.file_size for e in entries) > MAX_UNZIPPED:
+            raise SourceRejected("압축을 풀면 100MB를 넘는 파일")
+        if any(e.filename.lower().endswith("vbaproject.bin") for e in entries):
+            raise SourceRejected("매크로가 있는 파일")
         # 수식은 저장된 계산값을 읽는다. 시트의 내용은 행을 읽을 때 해석되므로 끝까지 읽어야 깨진 파일을 알 수 있다
         with closing(openpyxl.load_workbook(io.BytesIO(body), read_only=True, data_only=True)) as book:
             return _industry_rows(book)

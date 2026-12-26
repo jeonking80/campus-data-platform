@@ -25,13 +25,14 @@ export default async function Metric({ params, searchParams }: { params: Promise
   const found = await asCurrentUser(async (db, user) => {
     if (!screens(user.role).includes(INDUSTRY)) return null
     const rows = (await progress(db)).filter((r) => r.metric_code === code && r.segment === '*')
+    const row = rows.find((r) => r.ref_year === asked) ?? rows[0]
     // 목표는 어느 지표든 산학협력 파일에서 온다
-    const needed = rows.some((r) => r.target_state !== 'NONE') && !sources.includes('INDUSTRY') ? [...sources, 'INDUSTRY'] : sources
-    return { rows, status: await release(db), runs: await origins(db, needed), operations: screens(user.role).includes(OPERATIONS) }
+    const needed = row && row.target_state !== 'NONE' && !sources.includes('INDUSTRY') ? [...sources, 'INDUSTRY'] : sources
+    return { rows, row, status: await release(db), runs: await origins(db, needed), operations: screens(user.role).includes(OPERATIONS) }
   })
-  const row = found?.rows.find((r) => r.ref_year === asked) ?? found?.rows[0]
-  if (!found?.status || !row) notFound()
+  if (!found?.status || !found.row) notFound()
 
+  const { row } = found
   const shown = show(code, row)
   const metric = METRICS[code]
   const parts = 'parts' in metric && row.status === 'OK' ? metric.parts : null
