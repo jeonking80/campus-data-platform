@@ -1,7 +1,8 @@
 import type { PoolClient } from 'pg'
 import type { Role } from './roles'
 
-/** 학생 화면이 보여주는 것. 어느 학생이 보이는지는 RLS가 정한다 (데이터 설계서 10장) */
+/** 학생 화면이 보여주는 것. 어느 학생이 보이는지는 RLS가 정한다 (데이터 설계서 10장).
+ * 글자로 늘어놓을 때는 collate "C"를 쓴다. DB의 기본 정렬은 설치마다 다르고 한글이 가나다순이 아닌 곳도 있다 */
 
 export const PAGE = 50
 
@@ -52,14 +53,14 @@ export async function count(db: PoolClient, filter: Filter): Promise<number> {
 /** 학번 순서. size가 없으면 끝까지 */
 export async function list(db: PoolClient, filter: Filter, page = 1, size: number | null = null): Promise<Listed[]> {
   const { rows } = await db.query<Listed>(
-    `select student_key, student_no, full_name, d.name as department, status_code, grade_level, admission_year, graduated_on ${MATCHED} order by student_no, student_key limit $4 offset $5`,
+    `select student_key, student_no, full_name, d.name as department, status_code, grade_level, admission_year, graduated_on ${MATCHED} order by student_no collate "C", student_key limit $4 offset $5`,
     [...values(filter), size, (page - 1) * (size ?? 0)],
   )
   return rows
 }
 
 export async function departments(db: PoolClient): Promise<{ key: string; name: string }[]> {
-  return (await db.query('select department_key as key, name from svc.department order by name')).rows
+  return (await db.query('select department_key as key, name from svc.department order by name collate "C"')).rows
 }
 
 /** 누구의 정보를 보거나 내려받았는지 남긴다 */
@@ -88,11 +89,11 @@ export async function detail(db: PoolClient, role: Role, key: string) {
     student,
     employment: (await rows('select survey_year, outcome_code, company_name, work_sido_code, employed_on from svc.employment where student_key = $1'))[0],
     internships: await rows(`select internship_id, c.name as company, year, started_on, ended_on, status_code from svc.internship i join svc.company c using (slot, university_id, company_key) where student_key = $1 order by started_on desc, internship_id`),
-    programs: await rows('select participation_id, program_name, year, status_code from svc.program_participation where student_key = $1 order by year desc, program_name, participation_id'),
+    programs: await rows('select participation_id, program_name, year, status_code from svc.program_participation where student_key = $1 order by year desc, program_name collate "C", participation_id'),
     courses: seesCourses(role)
       ? await rows(`select grade_id, course_name, year, term, credits, is_passed, raw_score, letter_grade from svc.grade_record r left join svc.grade_score g using (slot, university_id, grade_id, student_key)
-          where student_key = $1 order by year desc, term desc, course_name, grade_id`)
+          where student_key = $1 order by year desc, term desc, course_name collate "C", grade_id`)
       : null,
-    lms: seesScores(role) ? await rows('select enrollment_id, course_name, status_code, progress_pct, completed_at from svc.lms_enrollment where student_key = $1 order by completed_at desc nulls first, course_name, enrollment_id') : null,
+    lms: seesScores(role) ? await rows('select enrollment_id, course_name, status_code, progress_pct, completed_at from svc.lms_enrollment where student_key = $1 order by completed_at desc nulls first, course_name collate "C", enrollment_id') : null,
   }
 }

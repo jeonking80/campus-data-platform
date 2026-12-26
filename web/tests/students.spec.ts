@@ -210,11 +210,13 @@ test('체험 계정의 내려받기 한도를 넘으면 이유를 알리고 목�
   const slot = (await sql('select active_slot from svc.published_state'))[0].active_slot
   const key = '99999999-9999-4999-8999-999999999999'
   try {
-    await sql(`insert into svc.department (slot, university_id, department_key, name, college) values ($1, 9, '010', '학과', '단과대')`, [slot])
+    await sql(`insert into svc.department (slot, university_id, department_key, name, college) select $1, 9, k, n, '단과대' from (values ('010', '컴퓨터공학과'), ('020', '전기전자공학과'), ('030', '간호학과')) v(k, n)`, [slot])
     await sql(`insert into svc.student (slot, university_id, student_key, department_key, status_code, admission_year) values ($1, 9, $2, '010', 'GRADUATED', 2020)`, [slot, key])
     await sql(`insert into svc.student_scope (slot, university_id, student_key, career_scope, project_scope) values ($1, 9, $2, true, false)`, [slot, key])
     await page.context().addCookies([cookie(await login(account))])
     await page.goto('/students?status=GRADUATED')
+    // DB의 정렬 설정과 관계없이 가나다순이다
+    expect(await page.getByLabel('학과').locator('option').allInnerTexts()).toEqual(['모든 학과', '간호학과', '전기전자공학과', '컴퓨터공학과'])
     await page.getByRole('button', { name: '엑셀로 내려받기' }).click()
     await expect(page).toHaveURL('/students?status=GRADUATED&limited=1')
     await expect(page.locator('p[role=alert]')).toContainText('한 시간에 내려받을 수 있는 양')
