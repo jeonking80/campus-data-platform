@@ -51,6 +51,22 @@ services:
     volumes: [service-data:/var/lib/postgresql/data]
     healthcheck: *pg-health
 
+  keycloak:                      # 대학마다 하나씩인 로그인 서버를 realm 3개로 재현. 설정과 가상 사용자는 `python -m pipeline.sso`가 만든다
+    image: keycloak/keycloak:26.8@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    profiles: [sso]
+    command: start-dev --import-realm
+    environment:
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8080}
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+    ports: ["127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"]
+    volumes: ["./.local/keycloak:/opt/keycloak/data/import:ro"]
+    healthcheck:                 # 이미지에 curl이 없다
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
   glue:                          # 정제 작업. 상시 실행하지 않고 `docker compose run --rm glue <스크립트>`로 쓴다
     image: amazon/aws-glue-libs:5.0.10-amd64@sha256:b6413f74baad9901768513f40f029e9832b84c4eaa921589fa962a9b1ed61df3
     profiles: [job]

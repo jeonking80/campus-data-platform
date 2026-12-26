@@ -1,23 +1,44 @@
 import type { Metadata } from 'next'
+import { providers } from '@/lib/db'
 import { demoGroups } from '@/lib/demo'
+import { ssoEnabled } from '@/lib/sso'
 import { demoLogin } from './actions'
 
 export const metadata: Metadata = { title: '로그인' }
 
+const ERRORS: Record<string, string> = {
+  account: '이 계정으로 로그인하지 못했습니다. 계정이 없거나 사용이 중지됐습니다.',
+  sso: '대학 계정으로 로그인하지 못했습니다. 처음부터 다시 시도해 주세요.',
+}
+
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const groups = demoGroups()
-  const failed = (await searchParams).error === 'account'
+  const choices = ssoEnabled() ? await providers() : []
+  const message = ERRORS[(await searchParams).error ?? '']
   return (
     <main className="login">
       <h1>대학 성과 데이터 플랫폼</h1>
       <p className="lead">학사, LMS, 취업, 산학협력 데이터를 매일 모아 검증하고 성과를 집계합니다.</p>
       <p className="notice">대학, 학생, 취업 정보는 모두 프로그램으로 만든 가상 데이터입니다. 공식 통계가 아닙니다.</p>
-      {failed && (
+      {message && (
         <p className="alert" role="alert">
-          이 계정으로 로그인하지 못했습니다. 계정이 없거나 사용이 중지됐습니다.
+          {message}
         </p>
       )}
-      {groups.length ? (
+      {choices.length > 0 && (
+        <section aria-labelledby="sso">
+          <h2 id="sso">소속 대학의 계정으로 로그인</h2>
+          <div className="choices">
+            {choices.map(({ issuer, university_name }) => (
+              // 다른 서버로 보내는 주소라 미리 읽지 않는 일반 링크를 쓴다
+              <a key={issuer} href={`/login/sso?issuer=${encodeURIComponent(issuer)}`}>
+                {university_name ?? '플랫폼 운영'}
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+      {groups.length > 0 && (
         <form action={demoLogin}>
           <h2>체험할 역할을 고르세요</h2>
           <div className="choices">
@@ -33,9 +54,8 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
             ))}
           </div>
         </form>
-      ) : (
-        <p className="alert">체험 로그인이 꺼져 있습니다.</p>
       )}
+      {!choices.length && !groups.length && <p className="alert">로그인할 방법이 아직 설정되지 않았습니다.</p>}
     </main>
   )
 }

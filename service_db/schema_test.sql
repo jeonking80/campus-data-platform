@@ -212,9 +212,26 @@ do $$ declare n text; c bigint; begin
     if c <> 0 then raise exception '실패: 문맥 없이 %에서 % 행 노출', n, c; end if;
   end loop; raise notice '통과: 문맥 없이 23개 테이블 모두 0행';
 end $$;
-select t.eq('로그인 조회는 정확히 1명', (select count(*) from svc.auth_lookup('https://idp.example/gaon','stu')), 1);
-select t.eq('다른 발급자의 같은 subject는 0명', (select count(*) from svc.auth_lookup('https://idp.example/nuri','stu')), 0);
-select t.eq('비활성 계정은 로그인 조회 0명', (select count(*) from svc.auth_lookup('https://idp.example/gaon','left')), 0);
+select t.eq('계정이 있으면 세션 시작', (select svc.start_session('https://idp.example/gaon','stu',sha256('one')))::int, 1);
+select t.eq('세션으로 찾은 사용자는 정확히 1명', (select count(*) from svc.session_lookup(sha256('one')) where role='STUDENT' and university_id=1 and issuer='https://idp.example/gaon'), 1);
+select t.eq('다른 토큰은 0명', (select count(*) from svc.session_lookup(sha256('two'))), 0);
+select t.eq('다른 발급자의 같은 subject는 세션 없음', (select svc.start_session('https://idp.example/nuri','stu',sha256('two')))::int, 0);
+select t.eq('비활성 계정은 세션 없음', (select svc.start_session('https://idp.example/gaon','left',sha256('two')))::int, 0);
+select t.fails('해시가 아닌 값은 세션으로 저장하지 않음', $q$select svc.start_session('https://idp.example/gaon','stu','one')$q$, '23514');
+select t.fails('앱의 세션 테이블 조회 거부', 'select count(*) from svc.login_session', '42501');
+select t.fails('앱의 세션 테이블 쓰기 거부', $q$insert into svc.login_session(token_hash,user_id) values (sha256('x'),1)$q$, '42501');
+reset role;
+update svc.user_account set is_active=false where subject='stu';
+set role app_user; select t.eq('막은 계정의 세션은 0명', (select count(*) from svc.session_lookup(sha256('one'))), 0); reset role;
+update svc.user_account set is_active=true where subject='stu';
+update svc.login_session set expires_at=now()-interval '1 second';
+set role app_user; select t.eq('끝난 세션은 0명', (select count(*) from svc.session_lookup(sha256('one'))), 0);
+select t.eq('다른 사람의 로그인', (select svc.start_session('https://idp.example/gaon','prof',sha256('two')))::int, 1);
+reset role; select t.eq('끝난 세션은 다음 로그인 때 지움', (select count(*) from svc.login_session), 1); set role app_user;
+select t.eq('로그아웃하면 발급자를 돌려줌', (select svc.end_session(sha256('two')) = 'https://idp.example/gaon')::int, 1);
+select t.eq('로그아웃한 세션은 0명', (select count(*) from svc.session_lookup(sha256('two'))), 0);
+select t.eq('없는 세션의 로그아웃은 아무 일도 없음', (select svc.end_session(sha256('two')) is null)::int, 1);
+select t.eq('로그인 화면에서 고르는 발급자', (select count(*) from svc.sso_choices()), 3);
 select t.eq('로그인 전 SSO 설정은 요청한 발급자 1건', (select count(*) from svc.sso_lookup('https://idp.example/gaon') where university_id=1), 1);
 select t.eq('등록되지 않은 발급자는 0건', (select count(*) from svc.sso_lookup('https://evil.example')), 0);
 select t.fails('앱의 슬롯 전환 거부', $q$select svc.switch_active_slot('a')$q$, '42501');
@@ -338,13 +355,13 @@ begin;   -- 새 테이블에서 빠뜨리면 위의 두 검사가 찾는다
 rollback;
 select t.eq('앱·게시 계정에 직접 권한이 있는 파티션', (select count(*) from pg_class c, unnest(array['app_user','publisher']) r where relnamespace='svc'::regnamespace and relispartition and relkind='r' and has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate')), 0);
 select t.eq('security_invoker가 없는 뷰와 Materialized View', (select count(*) from pg_class where relnamespace='svc'::regnamespace and (relkind='m' or relkind='v' and not coalesce(reloptions::text ~ 'security_invoker=(true|on|1)', false))), 0);
-select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('auth_lookup','sso_lookup','reset_inactive_slot','analyze_inactive_slot','switch_active_slot')), 0);
+select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('sso_lookup','sso_choices','start_session','session_lookup','end_session','reset_inactive_slot','analyze_inactive_slot','switch_active_slot')), 0);
 select t.eq('부모 파티션 테이블의 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid where c.relnamespace='svc'::regnamespace and c.relkind='p' and k.contype='f'), 0);
 select t.eq('외래키가 없는 슬롯 파티션(학과·기업 제외)', (select count(*) from pg_class c where relnamespace='svc'::regnamespace and relispartition and relkind='r' and relname !~ '^(department|company)_[ab]$' and not exists (select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='f')), 0);
 select t.eq('반대 슬롯을 가리키는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relispartition and right(c.relname,2) <> right(f.relname,2)), 0);
 select t.eq('슬롯 파티션에서 부모 파티션 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relkind='p'), 0);
 select t.eq('슬롯이 없는 테이블에서 슬롯 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and not c.relispartition and (f.relispartition or f.relkind='p')), 0);
-select t.eq('게시 계정에 권한이 있는 관리 테이블', (select count(*) from unnest(array['university','sso_config','user_account','access_log']) n where has_table_privilege('publisher', 'svc.'||n, 'select,insert,update,delete,truncate')), 0);
+select t.eq('게시 계정에 권한이 있는 관리 테이블', (select count(*) from unnest(array['university','sso_config','user_account','access_log','login_session']) n where has_table_privilege('publisher', 'svc.'||n, 'select,insert,update,delete,truncate')), 0);
 select t.eq('RLS 우회 권한이 있는 런타임 계정', (select count(*) from pg_roles where rolname in ('app_user','publisher') and (rolsuper or rolbypassrls)), 0);
 
 \echo '── 실측: 두 슬롯을 모두 채운 크기와 조회 시간'

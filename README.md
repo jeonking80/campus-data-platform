@@ -161,6 +161,28 @@ npm --prefix web run dev
 
 http://localhost:3000 에서 대학과 역할을 고르면 통합 대시보드가 나옵니다. 데이터 운영 화면(실행 이력, 건수 대조, 격리 사유)은 대학 관리자와 데이터 운영자만 볼 수 있습니다.
 
+### 대학 계정으로 로그인 (SSO)
+
+대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 600MB 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다.
+
+```bash
+uv run python -m pipeline.sso
+```
+
+```bash
+docker compose --profile sso up -d --wait keycloak
+```
+
+http://localhost:3000 의 로그인 화면에서 대학을 고르고 `admin`, `career`, `project`(대학)나 `platform`, `operator`(플랫폼)로 로그인합니다. 비밀번호는 모두 `.env`의 `SSO_USER_PASSWORD`입니다. `newcomer`는 로그인 서버에만 있고 이 서비스에는 등록하지 않은 사람이라 거부됩니다.
+
+Keycloak으로 로그인하는 시험은 `web` 폴더에서 `npm run build`를 한 뒤 실행합니다. 3000번 포트를 씁니다.
+
+```bash
+npm --prefix web test -- -c sso.config.ts
+```
+
+### 화면 시험하기
+
 화면 시험은 작은 대학 두 곳을 시험용 DB에 게시한 뒤 실제 브라우저로 확인합니다. `service-db`만 있으면 됩니다. 처음 한 번은 `web` 폴더에서 `npx playwright install chromium`으로 브라우저를 받습니다.
 
 ```bash
@@ -204,7 +226,7 @@ uv run pytest tests/local/test_neon.py -s
 | 이름 | 값 |
 |---|---|
 | `DATABASE_URL` | `postgresql://app_user:비밀번호@풀링호스트/neondb?sslmode=verify-full`. 비밀번호는 `.env`의 `NEON_APP_USER_PASSWORD`, 풀링 호스트는 이름에 `-pooler`가 있는 것, `neondb`는 Neon의 데이터베이스 이름 |
-| `SESSION_SECRET` | 새로 만든 32자 이상의 무작위 값. 로컬과 다른 값을 씀 |
+| `SESSION_SECRET` | SSO로 다녀오는 동안 쓰는 값의 서명 키. 새로 만든 32자 이상의 무작위 값. 로컬과 다른 값을 씀 |
 | `DEMO_LOGIN` | `1` |
 
 배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. `DEMO_URL`에는 배포한 주소를 넣고, 로컬 `service-db`에는 올린 것과 같은 결과가 있어야 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 3분쯤 걸립니다.

@@ -20,8 +20,9 @@ RESOURCES = {
     "교과목 이수": ("grade_record",), "성적 원점수": ("grade_score",), "LMS 이수": ("lms_enrollment",),
     "지표": ("metric_value", "metric_progress"), "실행 이력, 격리 사유": ("pipeline_run", "pipeline_year_count", "quarantine_item"),
     "열람 기록": ("access_log",), "사용자 관리": ("user_account",), "대학 등록, SSO 설정": ("sso_config",), "대학 이름": ("university",),
-    "학과, 기업": ("department", "company"), "교수 정보": ("professor",), "지도교수 배정": ("advisor_assignment",), "게시 정보 (기준일, 실패한 원천)": ("release", "published_university"),
+    "학과, 기업": ("department", "company"), "교수 정보": ("professor",), "지도교수 배정": ("advisor_assignment",), "게시 정보 (기준일, 실패한 원천)": ("release", "published_university"), "로그인 세션": ("login_session",),
 }
+LOCKED = {"login_session"}         # 앱에 조회 권한이 없는 표. 조회하면 0행이 아니라 오류다
 OPEN = {"published_state"}          # 대학과 관계없는 한 줄. 활성 슬롯과 전환 시각만 있다
 ISSUER = {None: "https://idp.example/platform", **{u.id: f"https://idp.example/{c}" for c, u in UNIVS.items()}}
 UNIV_ROLES = ("STUDENT", "PROFESSOR", "CAREER_STAFF", "PROJECT_STAFF", "UNIV_ADMIN")
@@ -120,6 +121,7 @@ def service(tmp_path_factory):
         for me in users:
             if me["university_id"]:
                 world.sql("insert into svc.access_log (university_id, user_id, role, student_key, resource) values (%s, %s, %s, gen_random_uuid(), 'student_detail')", (me["university_id"], me["user_id"], me["role"]))
+            world.sql("insert into svc.login_session (token_hash, user_id) values (sha256(%s), %s)", (me["subject"].encode(), me["user_id"]))
         yield Service(world, users)
 
 
@@ -154,6 +156,9 @@ def test_db07_read(service, role):
             for resource, tables in RESOURCES.items():
                 for table in tables:
                     want = service.expected(me, resource, table)
+                    if table in LOCKED:
+                        assert want == [] and attempt(con, f"select 1 from svc.{table}") is None
+                        continue
                     assert text(con.execute(f"select * from svc.{table}")) == text(want), (table, me["subject"], RULES[resource, role])
                     found[resource] += len(want)
     # 시험 데이터에 볼 행과 보면 안 되는 행이 모두 있다. 비어 있어서 통과한 칸이 없다
@@ -182,7 +187,7 @@ def test_db07_scopes_are_narrow(service):
 def test_db07_broken_context(service, me):
     """문맥이 비었거나 일부만 있으면 학생, 지표, 이력, 계정은 0행이다"""
     with service.login(me) as con:
-        shown = {t for t in service.tables if con.execute(f"select 1 from svc.{t} limit 1").fetchone()}
+        shown = {t for t in service.tables.keys() - LOCKED if con.execute(f"select 1 from svc.{t} limit 1").fetchone()}
     assert shown <= ({"university", "department", "company", "release", "published_university"} if me.get("university_id") else {"user_account"} if me.get("user_id") else set())
 
 

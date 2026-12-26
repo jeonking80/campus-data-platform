@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUCKETS = ("lake-raw", "lake-quarantine", "lake-refined", "lake-pii")
-PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER", "NEON_APP_USER")
+PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER", "NEON_APP_USER", "SSO_USER")
 # 작업마다 필요한 버킷만 허용한다 (데이터 설계서 5장)
 IDENTITIES = {
     "COLLECTOR": ["Read:lake-raw", "List:lake-raw", "Write:lake-raw"],
@@ -26,13 +26,17 @@ def main():
 
 
 def web_env():
-    """화면이 읽는 설정. 앱 계정의 접속 주소와 세션의 서명 키만 준다"""
-    path = ROOT / "web" / ".env.local"
+    """화면이 읽는 설정. 앱 계정의 접속 주소와 서명 키, 로그인 서버에서 돌아올 주소만 준다"""
+    path, app = ROOT / "web" / ".env.local", "APP_URL=http://localhost:3000\n"
     if path.exists():
+        text = path.read_text(encoding="utf-8")
+        if "APP_URL=" not in text:                          # SSO를 만들기 전의 파일
+            path.write_text(text.rstrip("\n") + "\n" + app, encoding="utf-8")
+            print("더했습니다: web/.env.local의 APP_URL")
         return
     env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if "=" in line)
     url = f"postgresql://app_user:{env['APP_USER_PASSWORD']}@127.0.0.1:{env.get('SERVICE_PORT', 5434)}/svc"
-    write(path, f"DATABASE_URL={url}\nSESSION_SECRET={secrets.token_hex(32)}\nDEMO_LOGIN=1\n", 0o600)
+    write(path, f"DATABASE_URL={url}\nSESSION_SECRET={secrets.token_hex(32)}\nDEMO_LOGIN=1\n{app}", 0o600)
     print("만들었습니다: web/.env.local")
 
 

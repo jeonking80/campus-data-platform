@@ -1,0 +1,65 @@
+"""로컬의 대학별 로그인 서버(Keycloak)와 여기로 로그인할 가상 사용자. 준비: uv run python -m pipeline.sso
+realm 설정(.local/keycloak)을 만들고 같은 사용자를 서비스 DB에 등록한다. 여러 번 실행해도 된다"""
+import json
+import uuid
+
+import psycopg
+
+from . import service_db, settings
+
+CLIENT = "campus-web"
+# 로그인 이름: 역할. 역할은 서비스 DB에만 있고 로그인 서버에는 넣지 않는다
+STAFF = {"admin": "UNIV_ADMIN", "career": "CAREER_STAFF", "project": "PROJECT_STAFF"}
+PLATFORM = {"platform": "PLATFORM_ADMIN", "operator": "DATA_OPERATOR"}
+STRANGER = "newcomer"           # 로그인 서버에는 있지만 이 서비스에는 등록하지 않은 사람
+
+
+def realms(univs, port):
+    """[(realm, 발급자, 대학 번호, {로그인 이름: 역할})]"""
+    return [(name, f"http://localhost:{port}/realms/{name}", univ, roles) for name, univ, roles in [(u.code.lower(), u.id, STAFF) for u in univs] + [("platform", None, PLATFORM)]]
+
+
+def subject(realm, user):
+    """토큰의 sub. 로그인 서버를 새로 만들어도 등록해 둔 계정과 맞도록 정해 둔다"""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"campus:{realm}/{user}"))
+
+
+def settings_of(realm, users, password, app):
+    """Keycloak이 처음 시작할 때 읽는 realm 하나"""
+    return {
+        "realm": realm, "enabled": True, "bruteForceProtected": True, "registrationAllowed": False, "resetPasswordAllowed": False,
+        "internationalizationEnabled": True, "supportedLocales": ["ko"], "defaultLocale": "ko",
+        # 비밀값이 없는 클라이언트다. 코드를 가로채도 쓸 수 없도록 PKCE를 요구하고, 돌아올 주소를 하나로 정한다
+        "clients": [{"clientId": CLIENT, "publicClient": True, "standardFlowEnabled": True, "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
+                     "redirectUris": [f"{app}/login/callback"], "webOrigins": [], "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": f"{app}/login"}}],
+        "users": [{"id": subject(realm, u), "username": u, "enabled": True, "emailVerified": True, "email": f"{u}@{realm}.example.invalid", "firstName": u, "lastName": "가상",
+                   "credentials": [{"type": "password", "value": password, "temporary": False}]} for u in users]}
+
+
+def accounts(found):
+    """[(SQL, 값들)]"""
+    return [("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, %s) on conflict (issuer) do nothing", (issuer, univ, CLIENT)) for _, issuer, univ, _ in found] + [
+        ("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing", (univ, issuer, subject(realm, user), role))
+        for realm, issuer, univ, roles in found for user, role in roles.items()]
+
+
+def main():
+    env = settings.load_env()
+    if not env.get("SSO_USER_PASSWORD"):
+        print(".env에 SSO_USER_PASSWORD가 없습니다. python3 scripts/init_env.py를 실행하면 더해집니다")
+        return 2
+    found, folder = realms(settings.universities().values(), env.get("KEYCLOAK_PORT", 8080)), settings.ROOT / ".local" / "keycloak"
+    folder.mkdir(parents=True, exist_ok=True)
+    for realm, _, _, roles in found:
+        text = json.dumps(settings_of(realm, [*roles, STRANGER], env["SSO_USER_PASSWORD"], "http://localhost:3000"), ensure_ascii=False, indent=2)
+        (folder / f"{realm}-realm.json").write_text(text, encoding="utf-8")
+    with psycopg.connect(**settings.postgres(env, "SERVICE_PORT", 5434, dbname=service_db.NAME, user="postgres", password=env["SERVICE_ADMIN_PASSWORD"]), options="-c role=migrator") as con:
+        for query, params in accounts(found):
+            con.execute(query, params)
+    print(f"만들었습니다: {', '.join(r[0] for r in found)}. 로그인 서버를 시작하세요: docker compose --profile sso up -d --wait keycloak")
+    print(f"로그인 이름: {', '.join([*STAFF])} (대학), {', '.join(PLATFORM)} (플랫폼). 비밀번호는 .env의 SSO_USER_PASSWORD")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

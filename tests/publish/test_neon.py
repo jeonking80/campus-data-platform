@@ -96,7 +96,7 @@ def test_pub37_same_as_local_without_students(local, neon):
     assert {t: look(neon.url, f"select count(*) n from svc.{t}")[0]["n"] for t in DETAIL} == dict.fromkeys(DETAIL, 0)      # NEO-04
     everything = json.dumps(content(lambda q: look(neon.url, q)), ensure_ascii=False)
     assert not any(p[k] and p[k] in everything for s in local.schools.values() for p in s.pii for k in ("student_key", "student_no", "full_name"))
-    login, = neon.run("select user_id, university_id, role from svc.auth_lookup('demo:GAON', 'UNIV_ADMIN')")
+    *_, login = neon.run("set local role app_user", "select svc.start_session('demo:GAON', 'UNIV_ADMIN', sha256('token'))", "select university_id, role from svc.session_lookup(sha256('token'))")
     assert login[0]["university_id"] == "1" and login[0]["role"] == "UNIV_ADMIN"
     *_, runs, other = neon.run("set local role app_user", "select set_config('app.university_id', '1', true), set_config('app.role', 'UNIV_ADMIN', true)",
                                "select count(*) as n from svc.pipeline_run", "select count(*) as n from svc.metric_value where university_id <> 1")

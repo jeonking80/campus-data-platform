@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { asUser } from '@/lib/db'
 import { CLOSED } from '../playwright.config'
-import { cookie, expect, GAON, NURI, OPERATOR, sql, test } from './help'
+import { hash } from '@/lib/session'
+import { cookie, expect, GAON, login, NURI, OPERATOR, sql, test } from './help'
 
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
@@ -15,7 +16,7 @@ test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL('/dashboard')
   await expect(page.locator('.account')).toContainText('가온대학교 취업지원 담당자')
-  const [saved] = await context.cookies()
+  const saved = (await context.cookies()).find((c) => c.name === 'session')
   expect(saved).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax' })
   await page.reload()
   await page.keyboard.press('Tab')
@@ -42,19 +43,42 @@ test('화면에 있는 체험 계정은 모두 DB에 있다', async ({ page }) =
   }
 })
 
-test('고치거나 기한이 지난 로그인은 받지 않는다', async ({ page, context }) => {
-  const good = cookie(GAON)
-  const [body, mark] = good.value.split('.')
-  const other = cookie(NURI).value.split('.')[0]
-  const bad = [`${other}.${mark}`, `${body}.`, body, `${body}.${mark}.${mark}`, '.', cookie(GAON, Date.now() - 8 * 3_600_000 - 1000).value, cookie({ ...GAON, subject: 'NOBODY' }).value]
+test('없는 세션과 기한이 지난 세션은 받지 않는다', async ({ page, context }) => {
+  const good = await login(GAON)
+  const bad = [good.slice(1), `${good}A`, good.replace(/./, (c) => (c === 'A' ? 'B' : 'A')), hash(good).toString('base64url'), hash(good).toString('hex'), '.', await login(GAON, '-1 second')]
   for (const value of bad) {
-    await context.addCookies([{ ...good, value: value ?? '' }])
+    await context.addCookies([cookie(value)])
     await page.goto('/dashboard')
     await expect(page, value).toHaveURL('/login')
   }
-  await context.addCookies([good])
+  await context.addCookies([cookie(good)])
   await page.goto('/dashboard')
   await expect(page).toHaveURL('/dashboard')
+})
+
+test('SSO-08 SSO-09 로그인할 때마다 세션이 바뀌고, 끝난 세션은 다시 쓸 수 없다', async ({ page, context }) => {
+  const session = async () => (await context.cookies()).find((c) => c.name === 'session')?.value ?? ''
+  const usable = async (value: string) => (await page.request.get('/dashboard', { headers: { cookie: `session=${value}` }, maxRedirects: 0 })).status() === 200
+  const planted = 'A'.repeat(43) // 공격자가 미리 심어 둔 값
+  await context.addCookies([cookie(planted)])
+  const seen = [planted]
+  for (const name of ['가온대학교 대학 관리자', '가온대학교 대학 관리자', '누리대학교 취업지원 담당자']) {
+    await page.goto('/login')
+    await page.getByRole('button', { name }).click()
+    await expect(page).toHaveURL('/dashboard')
+    const now = await session()
+    expect(seen).not.toContain(now)
+    expect([await usable(now), await usable(seen.at(-1)!)]).toEqual([true, false]) // 앞 세션은 끝났다
+    seen.push(now)
+  }
+  // 만료 시각은 8시간 뒤이고, DB에는 토큰이 아니라 해시만 있다
+  const [saved] = await sql(`select extract(epoch from expires_at - created_at)::int as seconds, to_jsonb(s)::text as row from svc.login_session s where token_hash = $1`, [hash(seen.at(-1)!)])
+  expect(saved.seconds).toBe(8 * 3600)
+  expect(saved.row).not.toContain(seen.at(-1))
+  await page.getByRole('button', { name: '로그아웃' }).click()
+  await expect(page).toHaveURL('/login')
+  expect(await session()).toBe('')
+  expect(await usable(seen.at(-1)!)).toBe(false)
 })
 
 test('사용을 중지한 계정은 로그인한 상태여도 바로 막힌다', async ({ page, as }) => {
@@ -82,15 +106,15 @@ test('정하지 않은 계정, 다른 사이트에서 보낸 양식, 꺼 둔 체
   expect(await cookies(post(request, 'https://other.example', self, 'GAON:UNIV_ADMIN'))).toBeUndefined()
   expect(await cookies(post(request, off, off, 'GAON:UNIV_ADMIN'))).toBeUndefined()
   // 끄기 전에 로그인한 체험 계정도 막는다
-  const before = await request.get(`${off}/dashboard`, { headers: { cookie: `session=${cookie(GAON).value}` }, maxRedirects: 0 })
+  const before = await request.get(`${off}/dashboard`, { headers: { cookie: `session=${await login(GAON)}` }, maxRedirects: 0 })
   expect([before.status(), before.headers().location]).toEqual([307, '/login'])
   await page.goto(`${off}/login`)
-  await expect(page.locator('.alert')).toHaveText('체험 로그인이 꺼져 있습니다.')
+  await expect(page.locator('.alert')).toHaveText('로그인할 방법이 아직 설정되지 않았습니다.')
   await expect(page.locator('.choices')).toHaveCount(0)
 })
 
 test('접속을 나눠 써도 다른 대학의 값이 보이지 않는다', async ({ playwright }) => {
-  const users = await Promise.all([GAON, NURI].map((u) => playwright.request.newContext({ baseURL: 'http://localhost:3101', extraHTTPHeaders: { cookie: `session=${cookie(u).value}` } })))
+  const users = await Promise.all([GAON, NURI].map(async (u) => playwright.request.newContext({ baseURL: 'http://localhost:3101', extraHTTPHeaders: { cookie: `session=${await login(u)}` } })))
   const pages = await Promise.all(Array.from({ length: 60 }, async (_, i) => (await users[i % 2]!.get('/dashboard')).text()))
   pages.forEach((html, i) => {
     expect(html).toContain(['가온대학교', '누리대학교'][i % 2])
@@ -101,14 +125,14 @@ test('접속을 나눠 써도 다른 대학의 값이 보이지 않는다', asyn
 
 test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다', async () => {
   const context = `select current_setting('app.role', true) as role, svc.ctx_university() as university`
-  expect((await asUser(GAON, async (db) => (await db.query(context)).rows[0]))).toEqual({ role: 'UNIV_ADMIN', university: 1 })
+  expect((await asUser(await login(GAON), async (db) => (await db.query(context)).rows[0]))).toEqual({ role: 'UNIV_ADMIN', university: 1 })
   for (const write of [`update svc.user_account set is_active = false`, `insert into svc.university values (99, 'X', 'X', 'KR-11')`])
-    await expect(asUser(GAON, (db) => db.query(write))).rejects.toMatchObject({ code: '25006' })
+    await expect(asUser(await login(GAON), (db) => db.query(write))).rejects.toMatchObject({ code: '25006' })
   let kept: import('pg').PoolClient | undefined
-  await asUser(NURI, async (db) => void (kept = db))
+  await asUser(await login(NURI), async (db) => void (kept = db))
   const { rows } = await kept!.query(`${context}, (select count(*)::int from svc.metric_value) as visible`)
   expect(rows[0]).toEqual({ role: '', university: null, visible: 0 })
-  expect(await asUser({ issuer: 'demo:GAON', subject: 'NOBODY' }, async () => 1)).toBeNull()
+  expect(await asUser('NOBODY', async () => 1)).toBeNull()
 })
 
 const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', { ...GAON, subject: 'CAREER_STAFF' }], ['/dashboard', { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }]] as const
@@ -135,7 +159,7 @@ test('NEO-05 브라우저로 보내는 것에 비밀값과 서버 코드가 없�
   for (const path of ['/dashboard', '/operations', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
   const received = await Promise.all(bodies)
   const { password, username, port } = new URL(process.env.DATABASE_URL as string)
-  const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'auth_lookup', 'postgresql://', `127.0.0.1:${port}`, 'demo:GAON']
+  const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup', 'postgresql://', `127.0.0.1:${port}`, 'demo:GAON']
   const built = files('.next/static').map((f) => readFileSync(f, 'utf8'))
   expect(built.length).toBeGreaterThan(5)
   expect(received.length).toBeGreaterThan(5)
@@ -157,5 +181,5 @@ test('NEO-05 저장소에 비밀값이 없다', () => {
   expect(git('grep', '-lE', '-e', '-----BEGIN [A-Z ]*PRIVATE KEY', '-e', '(AKIA|ASIA)[0-9A-Z]{16}', '-e', 'npg_[A-Za-z0-9]{8}', '-e', 'postgres(ql)?://[^:/ ]+:[A-Za-z0-9]{8,}@')).toBe('')
   // 이 컴퓨터에서 실제로 쓰는 값
   for (const file of ['../.env', '.env.local'].filter(existsSync))
-    for (const value of readFileSync(file, 'utf8').split('\n').map((l) => l.slice(l.indexOf('=') + 1)).filter((v) => v.length >= 16)) expect(git('grep', '-lF', '-e', value), file).toBe('')
+    for (const value of readFileSync(file, 'utf8').split('\n').filter((l) => !l.startsWith('APP_URL=')).map((l) => l.slice(l.indexOf('=') + 1)).filter((v) => v.length >= 16)) expect(git('grep', '-lF', '-e', value), file).toBe('')
 })

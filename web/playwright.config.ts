@@ -14,5 +14,5 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: 'list',
   use: { baseURL: `http://localhost:${PORT}`, locale: 'ko-KR', trace: 'off' },
-  webServer: [server(PORT), server(CLOSED, { DEMO_LOGIN: '0' })],
+  webServer: [server(PORT, { APP_URL: `http://localhost:${PORT}` }), server(CLOSED, { DEMO_LOGIN: '0' })],
 })

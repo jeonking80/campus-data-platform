@@ -3,7 +3,7 @@ import { Pool, type PoolClient, types } from 'pg'
 import { demoEnabled, isDemo } from './demo'
 import { setting } from './env'
 import type { Role } from './roles'
-import type { Session } from './session'
+import { hash, newToken } from './session'
 
 types.setTypeParser(types.builtins.DATE, (text) => text) // 시간대에 따라 하루가 어긋나지 않게 문자열로 둔다
 
@@ -21,25 +21,48 @@ function pool(): Pool {
   return shared.pool
 }
 
+export type Provider = { issuer: string; client_id: string }
+
+/** 등록한 발급자의 설정. 정확히 같은 것만 찾는다 */
+export async function provider(issuer: string): Promise<Provider | undefined> {
+  return (await pool().query('select issuer, client_id from svc.sso_lookup($1)', [issuer])).rows[0]
+}
+
+/** 로그인 화면에서 고르는 대학 */
+export async function providers(): Promise<{ issuer: string; university_name: string | null }[]> {
+  return (await pool().query('select issuer, university_name from svc.sso_choices()')).rows
+}
+
+/** 확인을 마친 사용자의 새 세션. 돌려준 토큰은 쿠키에만 둔다. 계정이 없거나 막혔으면 null */
+export async function startSession(issuer: string, subject: string): Promise<string | null> {
+  const token = newToken()
+  const { rows } = await pool().query('select svc.start_session($1, $2, $3) as made', [issuer, subject, hash(token)])
+  return rows[0].made ? token : null
+}
+
+/** 세션을 끝낸다. 복사해 둔 쿠키도 쓸 수 없게 된다. 끝낸 세션의 발급자를 돌려준다 */
+export async function endSession(token: string): Promise<string | null> {
+  return (await pool().query('select svc.end_session($1) as issuer', [hash(token)])).rows[0].issuer
+}
+
 /**
  * 로그인한 사용자의 권한으로 읽는다. 사용자 문맥은 이 함수에서만 설정한다 (데이터 설계서 10장).
  * 문맥은 트랜잭션이 끝나면 사라지므로 접속을 다시 써도 앞사람의 권한이 남지 않는다.
  * 한 화면의 조회를 모두 work 안에서 하면 도중에 게시가 바뀌어도 옛 값과 새 값이 섞이지 않는다.
- * 계정이 없거나 막혔으면 null. 체험 로그인을 끄면 이미 로그인한 체험 계정도 막힌다.
+ * 세션이 없거나 끝났거나 계정이 막혔으면 null. 체험 로그인을 끄면 이미 로그인한 체험 계정도 막힌다.
  */
-export async function asUser<T>(session: Session, work: (db: PoolClient, user: User) => Promise<T>): Promise<T | null> {
-  if (isDemo(session) && !demoEnabled()) return null
+export async function asUser<T>(token: string, work: (db: PoolClient, user: User) => Promise<T>): Promise<T | null> {
   const db = await pool().connect()
   let broken = false
   try {
     await db.query('begin isolation level repeatable read read only')
     const { rows } = await db.query(
-      `select user_id, role, set_config('app.user_id', user_id::text, true), set_config('app.role', role, true),
+      `select user_id, role, issuer, set_config('app.user_id', user_id::text, true), set_config('app.role', role, true),
          set_config('app.university_id', coalesce(university_id::text, ''), true), set_config('app.person_key', coalesce(person_key::text, ''), true)
-       from svc.auth_lookup($1, $2)`,
-      [session.issuer, session.subject],
+       from svc.session_lookup($1)`,
+      [hash(token)],
     )
-    const user = rows[0]
+    const user = rows[0] && (demoEnabled() || !isDemo(rows[0].issuer)) ? rows[0] : null
     const result = user ? await work(db, { userId: user.user_id, role: user.role }) : null
     await db.query('commit')
     return result

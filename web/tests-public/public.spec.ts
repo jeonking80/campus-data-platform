@@ -74,7 +74,7 @@ test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 
   await page.waitForLoadState('networkidle')
   const received = (await Promise.all(bodies)).join()
   expect(received).toContain('격리 사유')
-  for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'auth_lookup']) expect(received.includes(secret), secret).toBe(false)
+  for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup']) expect(received.includes(secret), secret).toBe(false)
   for (const path of ['/dashboard', '/operations']) {
     const answer = await request.get(path, { maxRedirects: 0 })
     expect([answer.status(), answer.headers().location]).toEqual([307, '/login'])

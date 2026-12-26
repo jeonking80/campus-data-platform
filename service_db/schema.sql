@@ -52,6 +52,15 @@ create table svc.user_account (
   check ((role in ('PLATFORM_ADMIN','DATA_OPERATOR')) = (university_id is null)),
   check ((role in ('STUDENT','PROFESSOR')) = (person_key is not null))
 );
+-- 로그인 세션. 앱과 게시 계정에는 권한이 없고 6절의 함수로만 다룬다. 토큰은 쿠키에만 있고 여기에는 해시만 둔다.
+create table svc.login_session (
+  token_hash    bytea primary key check (octet_length(token_hash) = 32),
+  user_id       int not null references svc.user_account on delete cascade,
+  created_at    timestamptz not null default now(),
+  expires_at    timestamptz not null default now() + interval '8 hours'
+);
+create index on svc.login_session (user_id);
+create index on svc.login_session (expires_at);
 create table svc.access_log (
   log_id        bigint generated always as identity primary key,
   accessed_at   timestamptz not null default now(),
@@ -332,19 +341,43 @@ create policy app_insert on svc.access_log for insert to app_user with check (
 create policy app_read on svc.access_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()));
 
--- ── 6. 허용된 SECURITY DEFINER 함수 5개 ──────────────────────────
--- 로그인 직후에는 문맥이 없어 user_account가 0행이므로, 발급자와 subject가 정확히 맞는 1명만 돌려준다.
-create function svc.auth_lookup(p_issuer text, p_subject text)
-returns table (user_id int, university_id int, role text, person_key uuid)
-language sql stable security definer set search_path = '' as $$
-  select u.user_id, u.university_id, u.role, u.person_key from svc.user_account u
-  where u.issuer = p_issuer and u.subject = p_subject and u.is_active $$;
-
--- 토큰의 서명과 대상을 검증하려면 로그인 전에 발급자 설정이 필요하다. 발급자가 정확히 맞는 1건만 돌려준다.
+-- ── 6. 허용된 SECURITY DEFINER 함수 8개 ──────────────────────────
+-- 로그인 전에는 문맥이 없어 관리 테이블이 0행이므로, 로그인에 필요한 것만 함수로 내준다.
+-- 토큰의 서명과 대상을 검증하려면 발급자 설정이 필요하다. 발급자가 정확히 맞는 1건만 돌려준다.
 create function svc.sso_lookup(p_issuer text)
 returns table (issuer text, university_id int, client_id text)
 language sql stable security definer set search_path = '' as $$
   select c.issuer, c.university_id, c.client_id from svc.sso_config c where c.issuer = p_issuer $$;
+
+-- 로그인 화면에서 고르는 대학. 이름이 NULL이면 플랫폼. 체험 로그인의 발급자는 로그인 서버가 없으므로 뺀다.
+create function svc.sso_choices()
+returns table (issuer text, university_name text)
+language sql stable security definer set search_path = '' as $$
+  select c.issuer, u.name from svc.sso_config c left join svc.university u using (university_id)
+  where c.issuer not like 'demo:%' order by c.university_id nulls last, c.issuer $$;
+
+-- 발급자와 subject가 정확히 맞는 활성 계정이 있을 때만 세션을 만들고 true. 끝난 세션은 이때 지운다.
+create function svc.start_session(p_issuer text, p_subject text, p_token_hash bytea) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from svc.login_session s where s.expires_at <= now();
+  insert into svc.login_session (token_hash, user_id)
+    select p_token_hash, u.user_id from svc.user_account u where u.issuer = p_issuer and u.subject = p_subject and u.is_active;
+  return found;
+end $$;
+
+-- 요청마다 부른다. 계정을 막거나 역할을 바꾸면 다음 요청부터 적용된다.
+create function svc.session_lookup(p_token_hash bytea)
+returns table (user_id int, university_id int, role text, person_key uuid, issuer text)
+language sql stable security definer set search_path = '' as $$
+  select u.user_id, u.university_id, u.role, u.person_key, u.issuer from svc.login_session s join svc.user_account u using (user_id)
+  where s.token_hash = p_token_hash and s.expires_at > now() and u.is_active $$;
+
+-- 로그아웃. 로그인 서버에서도 로그아웃할 수 있게 발급자를 돌려준다. 없는 세션이면 NULL.
+create function svc.end_session(p_token_hash bytea) returns text
+language sql security definer set search_path = '' as $$
+  with ended as (delete from svc.login_session s where s.token_hash = p_token_hash returning s.user_id)
+  select u.issuer from ended join svc.user_account u using (user_id) $$;
 
 -- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
 -- 앱의 조회는 RLS 조건 때문에 두 슬롯의 파티션을 모두 잠근다. 여러 표를 쥔 채 기다리면 조회와 서로 기다리는 교착이 생겨 조회가 오류로 끝날 수 있다.
@@ -418,7 +451,7 @@ left join svc.metric_value y on y.release_id = m.release_id and y.metric_code = 
 revoke all on all functions in schema svc from public;
 grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person() to app_user, publisher;
 grant execute on function svc.can_manage_account(int, text) to app_user;
-grant execute on function svc.auth_lookup(text, text), svc.sso_lookup(text) to app_user;
+grant execute on function svc.sso_lookup(text), svc.sso_choices(), svc.start_session(text, text, bytea), svc.session_lookup(bytea), svc.end_session(bytea) to app_user;
 grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot(), svc.switch_active_slot(text) to publisher;
 do $$
 declare r record;

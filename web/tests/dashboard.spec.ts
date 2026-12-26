@@ -1,6 +1,6 @@
 import { metrics } from '@/lib/dashboard'
 import { asUser } from '@/lib/db'
-import { expect, GAON, NURI, sql, table, test } from './help'
+import { expect, GAON, login, NURI, sql, table, test } from './help'
 
 const TILES = {
   EMP_RATE: ['취업률', '취업자', '취업대상자'],
@@ -40,7 +40,7 @@ for (const [id, name, user, version] of [[1, '가온대학교', GAON, 1], [2, '�
   test(`WEB-01 ${name}의 모든 연도에서 화면의 값이 서비스 DB의 값과 같다`, async ({ page, as }) => {
     const { rows, at } = await answers(id, version)
     // 직전에 게시한 값과 현장실습 참여 여부로 나눈 값이 섞이지 않는다
-    expect((await asUser(user, metrics))?.rows.length).toBe(rows.length)
+    expect((await asUser(await login(user), metrics))?.rows.length).toBe(rows.length)
     const years = [...new Set(rows.map((r) => r.ref_year))].filter(Boolean).sort((a, b) => b - a)
     expect(years.length).toBeGreaterThan(id === 1 ? 1 : 0)
     await as(user)
