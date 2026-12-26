@@ -1,4 +1,4 @@
-import { expect, GAON, NURI, OPERATOR, sql, table, test } from './help'
+import { expect, GAON, NURI, OPERATOR, PLATFORM, sql, table, test } from './help'
 
 const SOURCES = { HAKSA: '학사', HAKSA_GRADE: '성적', LMS: 'LMS', LMS_ENROLL: 'LMS 이수·비교과', EMPLOYMENT: '취업 등록', INDUSTRY: '산학협력 실적' }
 const NAMES = { 1: '가온대학교', 2: '누리대학교' } as const
@@ -139,7 +139,7 @@ test('모든 대학의 원인을 먼저 보여주고, 행이 적으면 전체 �
 test('게시 상태에 대학마다 보이는 기준일과 실패한 원천이 있다', async ({ page, as }) => {
   await as(OPERATOR, '/operations')
   const rows = (await table(page, '게시 상태 표')).slice(1).map(([name, day, , attempt, result]) => [name, day, attempt, result])
-  expect(rows).toEqual([
+  expect(rows.filter((r) => !r[0]!.startsWith('시험 '))).toEqual([ // 함께 실행 중인 관리 화면 시험이 등록한 대학
     ['가온대학교', '2026-12-20', '2026-12-20 기준', '게시함'],
     ['누리대학교', '2026-12-19', '2026-12-20 기준', '갱신 실패: LMS'],
     ['게시 전 대학교', '데이터 없음', '–', '게시한 적 없음'],
@@ -150,7 +150,7 @@ test('게시 상태에 대학마다 보이는 기준일과 실패한 원천이 �
 test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학 관리자는 소속 대학만 본다', async ({ page, as }) => {
   const menu = page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link')
   await as(GAON, '/operations')
-  await expect(menu).toHaveText(['통합 대시보드', '데이터 운영'])
+  await expect(menu).toHaveText(['통합 대시보드', '데이터 운영', '시스템 관리'])
   await expect(menu.nth(1)).toHaveAttribute('aria-current', 'page')
   expect(await page.content()).not.toContain('누리대학교')
   await as(OPERATOR, '/dashboard')
@@ -162,11 +162,11 @@ test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학
     await expect(page.locator('table')).toHaveCount(0)
     await expect(menu).toHaveText(['통합 대시보드', '학생 관리'])
   }
-  for (const path of ['/dashboard', '/operations']) {
-    await as({ issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }, path) // 대학이 없고 볼 화면도 아직 없다
-    await expect(page.locator('.empty')).toContainText('볼 수 있')
-    await expect(menu).toHaveCount(0)
-  }
+  await as(PLATFORM, '/dashboard')
+  await expect(page).toHaveURL('/admin/universities')
+  await expect(menu).toHaveText(['시스템 관리'])
+  await as(PLATFORM, '/operations')
+  await expect(page.locator('.empty')).toContainText('볼 수 있습니다')
   await as({ issuer: 'demo:EMPTY', subject: 'UNIV_ADMIN' }, '/operations')
   await expect(page.locator('.empty')).toContainText('실행 이력이 없습니다')
 })

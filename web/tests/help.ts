@@ -9,6 +9,10 @@ export const OPERATOR = { issuer: 'demo:PLATFORM', subject: 'DATA_OPERATOR' }
 export const PROFESSOR = { issuer: 'demo:GAON', subject: 'PROFESSOR' }
 export const CAREER = { issuer: 'demo:GAON', subject: 'CAREER_STAFF' }
 export const STUDENT = { issuer: 'demo:GAON', subject: 'STUDENT' }
+export const PLATFORM = { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }
+/** 체험 계정이 아닌 관리자. 게시 전 대학교(8번)와 플랫폼 */
+export const REAL_ADMIN = { issuer: 'https://idp.example/empty', subject: 'UNIV_ADMIN' }
+export const REAL_PLATFORM = { issuer: 'https://idp.example/platform', subject: 'PLATFORM_ADMIN' }
 export const NURI = { issuer: 'demo:NURI', subject: 'UNIV_ADMIN' }
 
 /** 화면과 다른 길로 읽은 정답. RLS와 앱의 코드를 거치지 않는다 */
@@ -32,7 +36,7 @@ export async function login({ issuer, subject }: Account, left = '8 hours'): Pro
 /** 이 시험만 쓰는 새 계정. 열람 기록을 다른 시험과 섞이지 않게 센다. 교수와 학생은 원래 계정과 같은 사람이다 */
 export async function fresh({ issuer, subject }: Account): Promise<Account & { id: number }> {
   const name = newToken()
-  const [made] = await sql(`insert into svc.user_account (university_id, issuer, subject, role, person_key) select university_id, issuer, $1, role, person_key from svc.user_account where issuer = $2 and subject = $3 returning user_id`, [name, issuer, subject])
+  const [made] = await sql(`insert into svc.user_account (university_id, issuer, subject, role, person_key, display_name) select university_id, issuer, $1, role, person_key, left($1, 12) from svc.user_account where issuer = $2 and subject = $3 returning user_id`, [name, issuer, subject])
   return { issuer, subject: name, id: made.user_id }
 }
 

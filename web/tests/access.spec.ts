@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { asUser } from '@/lib/db'
 import { CLOSED } from '../playwright.config'
 import { hash } from '@/lib/session'
-import { CAREER, cookie, expect, GAON, login, NURI, OPERATOR, PROFESSOR, sql, STUDENT, test } from './help'
+import { CAREER, cookie, expect, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, REAL_ADMIN, REAL_PLATFORM, sql, STUDENT, test } from './help'
 
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
@@ -32,16 +32,16 @@ test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({
 test('화면에 있는 체험 계정은 모두 DB에 있다', async ({ page }) => {
   await page.goto('/login')
   const count = await page.locator('.choices button').count()
-  expect(count).toBe(7)
+  expect(count).toBe(8)
   for (let i = 0; i < count; i++) {
     await page.goto('/login')
     const button = page.locator('.choices button').nth(i)
     const name = await button.getAttribute('aria-label')
     await button.click()
-    const operator = name === '플랫폼 데이터 운영자'
-    await expect(page).toHaveURL(operator ? '/operations' : '/dashboard')
-    await expect(page.locator('.account')).toContainText(operator ? '데이터 운영자' : (name ?? ''))
-    await expect(operator ? page.getByRole('region', { name: '게시 상태 표' }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(operator ? '누리대학교' : '%')
+    const [url, shown] = { '플랫폼 데이터 운영자': ['/operations', '게시 상태 표'], '플랫폼 플랫폼 관리자': ['/admin/universities', '등록한 대학 표'] }[name ?? ''] ?? ['/dashboard', '']
+    await expect(page).toHaveURL(url as string)
+    await expect(page.locator('.account')).toContainText((name ?? '').replace(/^플랫폼 /, ''))
+    await expect(shown ? page.getByRole('region', { name: shown }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(shown ? '누리대학교' : '%')
   }
 })
 
@@ -142,14 +142,15 @@ test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다
   expect(await asUser('NOBODY', async () => 1)).toBeNull()
 })
 
-const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', CAREER], ['/students', CAREER], ['/students', PROFESSOR], ['/students', STUDENT], ['/students', GAON], ['/students', { ...GAON, issuer: 'demo:EMPTY' }], ['/dashboard', PROFESSOR], ['/dashboard', { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }]] as const
+const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', CAREER], ['/students', CAREER], ['/students', PROFESSOR], ['/students', STUDENT], ['/students', GAON], ['/students', { ...GAON, issuer: 'demo:EMPTY' }], ['/dashboard', PROFESSOR],
+  ['/admin/universities', PLATFORM], ['/admin/universities', REAL_PLATFORM], ['/admin/sso', REAL_PLATFORM], ['/admin/accounts', REAL_PLATFORM], ['/admin/changes', REAL_PLATFORM], ['/admin/accounts', GAON], ['/admin/accounts', REAL_ADMIN], ['/admin/accounts/ID', REAL_ADMIN], ['/admin/access', GAON], ['/admin/access?student=x', GAON], ['/admin/changes', GAON], ['/admin', CAREER]] as const
 for (const [path, user] of PAGES)
   for (const colorScheme of ['light', 'dark'] as const)
     test(`WEB-06 WEB-07 접근성 오류가 없고 휴대전화 너비에서 넘치지 않는다: ${path} ${user.issuer} ${user.subject} ${colorScheme}`, async ({ page, as }) => {
       await page.emulateMedia({ colorScheme })
       for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 844 })
-        await as(user, path)
+        await as(user, path.replace('ID', String((await sql(`select user_id from svc.user_account where issuer = $1 and subject = 'CAREER_STAFF'`, [REAL_ADMIN.issuer]))[0].user_id)))
         await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
         expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => [v.id, v.impact, v.nodes.map((n) => n.html)]), `${width}`).toEqual([])
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBe(width)
@@ -163,7 +164,7 @@ test('NEO-05 브라우저로 보내는 것에 비밀값과 서버 코드가 없�
   // 끝까지 받은 응답만 모은다. 도중에 끊긴 응답의 본문은 기다려도 오지 않는다
   page.on('requestfinished', (request) => bodies.push(request.response().then(async (r) => JSON.stringify(r?.headers()) + (await r?.text().catch(() => '')))))
   await as(GAON)
-  for (const path of ['/dashboard', '/operations', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
+  for (const path of ['/dashboard', '/operations', '/admin/accounts', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
   const received = await Promise.all(bodies)
   const { password, username, port } = new URL(process.env.DATABASE_URL as string)
   const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup', 'postgresql://', `127.0.0.1:${port}`, 'demo:GAON']

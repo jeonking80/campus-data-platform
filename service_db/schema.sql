@@ -9,6 +9,7 @@ grant usage on schema svc to app_user, publisher;
 create function svc.ctx_university() returns int  language sql stable as $$ select nullif(current_setting('app.university_id', true), '')::int $$;
 create function svc.ctx_user()       returns int  language sql stable as $$ select nullif(current_setting('app.user_id', true), '')::int $$;
 create function svc.ctx_role()       returns text language sql stable as $$ select nullif(current_setting('app.role', true), '') $$;
+create function svc.ctx_ip()         returns inet language sql stable as $$ select nullif(current_setting('app.client_ip', true), '')::inet $$;
 create function svc.ctx_person()     returns uuid language sql stable as $$ select nullif(current_setting('app.person_key', true), '')::uuid $$;
 
 -- ── 2. 공용·관리 테이블 ─────────────────────────────────────────
@@ -42,6 +43,7 @@ create table svc.user_account (
   subject       text not null,
   role          text not null,
   person_key    uuid,                               -- 학생 또는 교수의 가명 키
+  display_name  text not null default '' check (length(display_name) <= 50),      -- 관리자가 알아보려고 적는 이름. 권한과 관계없다
   is_active     boolean not null default true,
   is_platform   boolean generated always as (university_id is null) stored,
   unique (issuer, subject),
@@ -68,7 +70,24 @@ create table svc.access_log (
   user_id       int not null references svc.user_account,
   role          text not null,
   student_key   uuid not null,
-  resource      text not null
+  resource      text not null,
+  client_ip     inet default svc.ctx_ip()           -- 체험 계정은 남기지 않는다. 공개 데모를 찾은 실제 사람의 주소이기 때문이다
+);
+create index on svc.access_log (accessed_at);
+-- 대학, SSO 설정, 계정을 누가 어떻게 바꿨는지. 트리거만 쓰며 앱에는 쓰기 권한이 없다. 대상이 지워져도 남도록 외래키를 두지 않는다.
+create table svc.change_log (
+  change_id     bigint generated always as identity primary key,
+  changed_at    timestamptz not null default now(),
+  university_id int,                                -- 바뀐 대상의 대학. NULL: 플랫폼
+  for_platform  boolean not null,                   -- 플랫폼 관리자가 볼 것: 대학, SSO 설정, 관리자와 운영자의 계정
+  user_id       int,                                -- 바꾼 사람. NULL: 화면이 아니라 migrator의 설치 작업
+  role          text,
+  client_ip     inet,
+  target        text not null check (target in ('university','sso_config','user_account')),
+  target_key    text not null,
+  action        text not null check (action in ('INSERT','UPDATE','DELETE')),
+  before        jsonb,                              -- 바뀐 열만
+  after         jsonb
 );
 
 -- ── 3. 슬롯 테이블 (학생 상세) ──────────────────────────────────
@@ -340,14 +359,16 @@ create policy app_insert on svc.access_log for insert to app_user with check (
   university_id = (select svc.ctx_university()) and user_id = (select svc.ctx_user()) and role = (select svc.ctx_role()));
 create policy app_read on svc.access_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()));
+create policy app_read on svc.change_log for select to app_user using (
+  (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'PLATFORM_ADMIN' and for_platform);
 
--- ── 6. 허용된 SECURITY DEFINER 함수 8개 ──────────────────────────
+-- ── 6. 허용된 SECURITY DEFINER 함수 11개 ─────────────────────────
 -- 로그인 전에는 문맥이 없어 관리 테이블이 0행이므로, 로그인에 필요한 것만 함수로 내준다.
 -- 토큰의 서명과 대상을 검증하려면 발급자 설정이 필요하다. 발급자가 정확히 맞는 1건만 돌려준다.
 create function svc.sso_lookup(p_issuer text)
 returns table (issuer text, university_id int, client_id text)
 language sql stable security definer set search_path = '' as $$
-  select c.issuer, c.university_id, c.client_id from svc.sso_config c where c.issuer = p_issuer $$;
+  select c.issuer, c.university_id, c.client_id from svc.sso_config c where c.issuer = p_issuer and c.issuer not like 'demo:%' $$;
 
 -- 로그인 화면에서 고르는 대학. 이름이 NULL이면 플랫폼. 체험 로그인의 발급자는 로그인 서버가 없으므로 뺀다.
 create function svc.sso_choices()
@@ -378,6 +399,42 @@ create function svc.end_session(p_token_hash bytea) returns text
 language sql security definer set search_path = '' as $$
   with ended as (delete from svc.login_session s where s.token_hash = p_token_hash returning s.user_id)
   select u.issuer from ended join svc.user_account u using (user_id) $$;
+
+-- 계정을 막으면 그 사람의 세션을 지운다. 다시 풀어도 예전 쿠키로는 들어올 수 없다.
+create function svc.end_sessions() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from svc.login_session s where s.user_id = new.user_id;
+  return null;
+end $$;
+create trigger end_sessions after update on svc.user_account for each row when (old.is_active and not new.is_active) execute function svc.end_sessions();
+
+-- 변경 이력. 바꾼 것과 한 트랜잭션이므로 이력 없이 바뀌는 일이 없다. 인자는 대상을 가리키는 열이다.
+create function svc.log_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  o jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) - 'is_platform' end;
+  n jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) - 'is_platform' end;
+  admins constant text[] := array['UNIV_ADMIN','PLATFORM_ADMIN','DATA_OPERATOR'];
+begin
+  if o = n then return null; end if;
+  insert into svc.change_log (university_id, for_platform, user_id, role, client_ip, target, target_key, action, before, after) values (
+    (coalesce(n, o)->>'university_id')::int,
+    tg_table_name <> 'user_account' or coalesce(o->>'role' = any (admins), false) or coalesce(n->>'role' = any (admins), false),
+    svc.ctx_user(), svc.ctx_role(), svc.ctx_ip(), tg_table_name, coalesce(o, n)->>tg_argv[0], tg_op,
+    (select jsonb_object_agg(key, value) from jsonb_each(o) where n is null or value <> n->key),
+    (select jsonb_object_agg(key, value) from jsonb_each(n) where o is null or value <> o->key));
+  return null;
+end $$;
+create trigger log_change after insert or update or delete on svc.university for each row execute function svc.log_change('university_id');
+create trigger log_change after insert or update or delete on svc.sso_config for each row execute function svc.log_change('issuer');
+create trigger log_change after insert or update or delete on svc.user_account for each row execute function svc.log_change('user_id');
+
+-- 보관 기간이 지난 기록을 지운다. 게시할 때마다 부른다. 기간은 여기에만 있어 게시 계정이 줄일 수 없다.
+create function svc.purge_logs() returns void
+language sql security definer set search_path = '' as $$
+  delete from svc.access_log where accessed_at < now() - interval '2 years';
+  delete from svc.change_log where changed_at < now() - interval '3 years' $$;
 
 -- 게시 계정에는 TRUNCATE 권한을 주지 않는다. 활성 슬롯을 비울 방법 자체를 없앤다.
 -- 앱의 조회는 RLS 조건 때문에 두 슬롯의 파티션을 모두 잠근다. 여러 표를 쥔 채 기다리면 조회와 서로 기다리는 교착이 생겨 조회가 오류로 끝날 수 있다.
@@ -449,10 +506,10 @@ left join svc.metric_value y on y.release_id = m.release_id and y.metric_code = 
 
 -- ── 8. 권한 ────────────────────────────────────────────────────
 revoke all on all functions in schema svc from public;
-grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person() to app_user, publisher;
+grant execute on function svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), svc.ctx_person(), svc.ctx_ip() to app_user, publisher;
 grant execute on function svc.can_manage_account(int, text) to app_user;
 grant execute on function svc.sso_lookup(text), svc.sso_choices(), svc.start_session(text, text, bytea), svc.session_lookup(bytea), svc.end_session(bytea) to app_user;
-grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot(), svc.switch_active_slot(text) to publisher;
+grant execute on function svc.reset_inactive_slot(), svc.analyze_inactive_slot(), svc.switch_active_slot(text), svc.purge_logs() to publisher;
 do $$
 declare r record;
 begin   -- 부모 테이블에만 권한을 준다. 자식 파티션은 직접 조회할 수 없다.
@@ -466,3 +523,4 @@ grant select on svc.release, svc.published_university, svc.metric_value, svc.met
 grant select, insert, update, delete on svc.release, svc.published_university, svc.metric_value, svc.pipeline_run, svc.pipeline_year_count, svc.quarantine_item to publisher;
 grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;
 grant select, insert on svc.access_log to app_user;
+grant select on svc.change_log to app_user;

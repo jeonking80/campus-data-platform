@@ -18,10 +18,33 @@ const callback = () => app('/login/callback').href
 async function connect(issuer: string): Promise<oidc.Configuration> {
   const found: Provider | undefined = isDemo(issuer) ? undefined : await provider(issuer)
   if (!found) throw new Error('등록하지 않은 발급자')
-  const url = new URL(found.issuer)
+  return discover(found.issuer, found.client_id)
+}
+
+const isLocal = (url: URL) => ['localhost', '127.0.0.1'].includes(url.hostname) // 이 PC의 로그인 서버만 http를 허용한다
+
+function discover(issuer: string, client: string): Promise<oidc.Configuration> {
+  const url = new URL(issuer)
   const execute = [oidc.enableNonRepudiationChecks] // 토큰을 직접 받아 왔더라도 서명을 확인한다
-  if (['localhost', '127.0.0.1'].includes(url.hostname)) execute.push(oidc.allowInsecureRequests) // 이 PC의 로그인 서버만 http를 허용한다
-  return oidc.discovery(url, found.client_id, undefined, oidc.None(), { execute, timeout: 10 })
+  if (isLocal(url)) execute.push(oidc.allowInsecureRequests)
+  return oidc.discovery(url, client, undefined, oidc.None(), { execute, timeout: 10 })
+}
+
+/** 발급자로 쓸 수 있는 모양의 주소인가. 물음표 뒤와 사용자 이름은 발급자에 올 수 없다 */
+export function isIssuer(text: string): boolean {
+  if (!URL.canParse(text) || /[\s?#]/.test(text)) return false
+  const url = new URL(text)
+  return !url.username && !url.password && (url.protocol === 'https:' || (url.protocol === 'http:' && isLocal(url)))
+}
+
+/** 이 주소의 로그인 서버가 답하고, 스스로 밝힌 발급자도 이 주소와 같은가 */
+export async function answers(issuer: string, client: string): Promise<boolean> {
+  try {
+    return !!(await discover(issuer, client))
+  } catch (error) {
+    console.error('등록하려는 로그인 서버를 확인하지 못함:', reason(error))
+    return false
+  }
 }
 
 /** 로그인 서버로 보낼 주소와, 돌아왔을 때 비교할 값 */

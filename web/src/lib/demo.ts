@@ -16,7 +16,7 @@ export function demoGroups(): { university: string; accounts: DemoAccount[] }[] 
   const account = (code: string, subject: keyof typeof ROLES) => ({ id: `${code}:${subject}`, issuer: `${DEMO}${code}`, subject, role: ROLES[subject] })
   return [
     ...Object.entries(UNIVERSITIES).map(([code, university]) => ({ university, accounts: SUBJECTS.map((s) => account(code, s)) })),
-    { university: '플랫폼', accounts: [account('PLATFORM', 'DATA_OPERATOR')] },
+    { university: '플랫폼', accounts: [account('PLATFORM', 'PLATFORM_ADMIN'), account('PLATFORM', 'DATA_OPERATOR')] },
   ]
 }
 

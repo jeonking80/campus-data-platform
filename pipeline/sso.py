@@ -41,7 +41,7 @@ def settings_of(realm, users, password, app):
 def accounts(found):
     """[(SQL, 값들)]"""
     return [("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, %s) on conflict (issuer) do nothing", (issuer, univ, CLIENT)) for _, issuer, univ, _ in found] + [
-        ("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing", (univ, issuer, subject(realm, user), role))
+        ("insert into svc.user_account (university_id, issuer, subject, role, display_name) values (%s, %s, %s, %s, %s) on conflict (issuer, subject) do nothing", (univ, issuer, subject(realm, user), role, user))
         for realm, issuer, univ, roles in found for user, role in roles.items()]
 
 
@@ -64,8 +64,8 @@ def people(con, found):
             missing.append(realm)
             continue
         for (user, role), person in zip(PEOPLE.items(), picked):
-            con.execute("""insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s)
-                on conflict (issuer, subject) do update set person_key = excluded.person_key""", (univ, issuer, subject(realm, user), role, person))
+            con.execute("""insert into svc.user_account (university_id, issuer, subject, role, person_key, display_name) values (%s, %s, %s, %s, %s, %s)
+                on conflict (issuer, subject) do update set person_key = excluded.person_key""", (univ, issuer, subject(realm, user), role, person, user))
     return missing
 
 

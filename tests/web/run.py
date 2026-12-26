@@ -113,7 +113,12 @@ def seed(admin, name, ops_login, folder):
     world.sql("""insert into svc.university values (8, 'EMPTY', '게시 전 대학교', 'KR-11'), (9, 'FAILED', '첫 게시 실패 대학교', 'KR-11');
         insert into svc.published_university (university_id, last_attempt_as_of, last_attempt_status, last_attempt_at, last_failed_sources) values (9, '2026-12-20', 'FAILED', now(), '{HAKSA}');
         insert into svc.sso_config (issuer, university_id, client_id) values ('demo:EMPTY', 8, 'demo'), ('demo:FAILED', 9, 'demo');
-        insert into svc.user_account (university_id, issuer, subject, role) values (8, 'demo:EMPTY', 'UNIV_ADMIN', 'UNIV_ADMIN'), (9, 'demo:FAILED', 'UNIV_ADMIN', 'UNIV_ADMIN'), (1, 'demo:GAON', 'LEAVER', 'UNIV_ADMIN'), (null, 'demo:PLATFORM', 'PLATFORM_ADMIN', 'PLATFORM_ADMIN')""")
+        insert into svc.user_account (university_id, issuer, subject, role) values (8, 'demo:EMPTY', 'UNIV_ADMIN', 'UNIV_ADMIN'), (9, 'demo:FAILED', 'UNIV_ADMIN', 'UNIV_ADMIN'), (1, 'demo:GAON', 'LEAVER', 'UNIV_ADMIN');
+        -- 체험 계정이 아닌 사람들. 관리 화면에서 바꿀 수 있다
+        insert into svc.sso_config (issuer, university_id, client_id) values ('https://idp.example/empty', 8, 'web'), ('https://idp.example/platform', null, 'web');
+        insert into svc.user_account (university_id, issuer, subject, role, person_key, display_name) select 8, 'https://idp.example/empty', r, r, case when r in ('STUDENT', 'PROFESSOR') then gen_random_uuid() end, '처음 ' || r
+          from unnest(array['STUDENT', 'PROFESSOR', 'CAREER_STAFF', 'PROJECT_STAFF', 'UNIV_ADMIN']) r;
+        insert into svc.user_account (issuer, subject, role, display_name) select 'https://idp.example/platform', r, r, '처음 ' || r from unnest(array['PLATFORM_ADMIN', 'DATA_OPERATOR']) r""")
 
 
 def main():

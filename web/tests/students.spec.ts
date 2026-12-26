@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { ROLES } from '@/lib/roles'
-import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, OPERATOR, PROFESSOR, sql, STUDENT, table, test } from './help'
+import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, sql, STUDENT, table, test } from './help'
 
 const SELF = 'http://localhost:3101'
 const PROJECT = { ...GAON, subject: 'PROJECT_STAFF' }
 const VIEWERS = { PROFESSOR, CAREER_STAFF: CAREER, PROJECT_STAFF: PROJECT }
-const ACCOUNTS = { STUDENT, ...VIEWERS, UNIV_ADMIN: GAON, PLATFORM_ADMIN: { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }, DATA_OPERATOR: OPERATOR }
+const ACCOUNTS = { STUDENT, ...VIEWERS, UNIV_ADMIN: GAON, PLATFORM_ADMIN: PLATFORM, DATA_OPERATOR: OPERATOR }
 const NAMES = Object.entries(ROLES).map(([code, name]) => [code, name.replace(' 담당자', '')] as const)
 
 /** 역할마다 봐도 되는 학생. 정책이 쓰는 student_scope를 보지 않고 학적, 지도 배정, 실습에서 다시 구한다 */
@@ -63,16 +63,26 @@ function documented(): Record<string, Record<string, string>> {
 
 const LOGIN = '307 /login'
 const SSO = '307 /login?error=sso'
+const CLOSED = '200 이 화면은 대학 관리자와 플랫폼 관리자만'
+const admin = (university: string, platform: string) => [LOGIN, ...Array(4).fill(CLOSED), university, platform, CLOSED]
+const NONE = '404 없는 주소입니다'
 /** 주소마다 로그인하지 않은 사람, 학생, 교수, 취업지원, 사업단, 대학 관리자, 플랫폼 관리자, 데이터 운영자가 받는 답 */
 const ROUTES: Record<string, string[]> = {
   '/': Array(8).fill('307 /dashboard'),
   '/login': Array(8).fill('200'),
   '/login/sso': Array(8).fill(SSO),
   '/login/callback': Array(8).fill(SSO),
-  '/dashboard': [LOGIN, '307 /students', '200 취업률', '200 취업률', '200 취업률', '200 취업률', '200 볼 수 있는 화면이 없습니다', '307 /operations'],
+  '/dashboard': [LOGIN, '307 /students', '200 취업률', '200 취업률', '200 취업률', '200 취업률', '307 /admin', '307 /operations'],
   '/operations': [LOGIN, ...Array(4).fill('200 이 화면은 대학 관리자와 데이터 운영자만'), '200 격리 사유', '200 이 화면은 대학 관리자와 데이터 운영자만', '200 격리 사유'],
   '/students': [LOGIN, '307 /students/KEY', ...Array(3).fill('200 엑셀로 내려받기'), ...Array(3).fill('200 이 화면은 교수, 취업지원 담당자, 사업단 담당자만')],
   '/students/[key]': [LOGIN, ...Array(4).fill('200 열람 기록에 남습니다'), ...Array(3).fill('404 없는 주소입니다')],
+  '/admin': admin('307 /admin/accounts', '307 /admin/universities'),
+  '/admin/universities': admin(NONE, '200 새 대학 등록'),
+  '/admin/sso': admin(NONE, '200 새 로그인 서버 등록'),
+  '/admin/accounts': admin('200 새 계정 등록', '200 새 계정 등록'),
+  '/admin/accounts/[id]': admin('200 이 계정의 변경 이력', '200 이 계정의 변경 이력'),
+  '/admin/access': admin('200 가명 키로 찾으면', NONE),
+  '/admin/changes': admin('200 3년 동안 보관합니다', '200 3년 동안 보관합니다'),
   '/students/download': ['303 /login', '404', ...Array(3).fill('200'), ...Array(3).fill('404')],
 }
 
@@ -81,13 +91,14 @@ test('ROL-03 모든 주소가 역할마다 정한 답을 하고, 볼 수 없는 
   const built = Object.entries<string>(JSON.parse(readFileSync('.next/app-path-routes-manifest.json', 'utf8'))).map(([, path]) => path)
   expect(built.filter((p) => !p.startsWith('/_') && p !== '/icon.svg').sort()).toEqual(Object.keys(ROUTES).sort())
   const actions = Object.values<any>(JSON.parse(readFileSync('.next/server/server-reference-manifest.json', 'utf8')).node)
-  expect(actions.map((a) => a.exportedName).sort()).toEqual(['demoLogin', 'logout', 'search'])
+  expect(actions.map((a) => a.exportedName).sort()).toEqual(['addAccount', 'addIssuer', 'addUniversity', 'changeRole', 'demoLogin', 'editIssuer', 'editUniversity', 'logout', 'renameAccount', 'search', 'searchAccounts', 'setActive'])
   const { key } = await named('<script>')
+  const [{ user_id: id }] = await sql(`select user_id from svc.user_account where issuer = 'demo:GAON' and subject = 'UNIV_ADMIN'`)
   const everyone = [...(await students(null)), ...(await students(null, 2))]
   for (const [i, [role, account]] of [['없음', null] as const, ...Object.entries(ACCOUNTS)].entries()) {
     const visible = new Set(role in SCOPE ? (await students(role as Viewer)).map((s) => s.no) : [])
     for (const [route, answers] of Object.entries(ROUTES)) {
-      const path = route.replace('[key]', key)
+      const path = route.replace('[key]', key).replace('[id]', id)
       const answer = route === '/students/download' ? await download(request, account, { status: 'GRADUATED' }) : await as(request, account, path)
       const [status, ...words] = (answers[i] as string).replace('KEY', key).split(' ')
       const text = await answer.text()
@@ -95,7 +106,8 @@ test('ROL-03 모든 주소가 역할마다 정한 답을 하고, 볼 수 없는 
       expect(String(answer.status()), where).toBe(status)
       if (status?.startsWith('3')) expect(answer.headers().location, where).toBe(words[0])
       else if (words.length) expect(text, where).toContain(words.join(' '))
-      const leaked = everyone.filter((s) => !visible.has(s.no) && (text.includes(s.no) || text.includes(s.key))).map((s) => s.no)
+      const leaked = everyone.filter((s) => !visible.has(s.no) && (text.includes(s.no) || (text.includes(s.key) && !(role === 'UNIV_ADMIN' && route.startsWith('/admin'))))) // 관리 화면은 가명 키를 보여준다
+       .map((s) => s.no)
       if (route !== '/students/[key]' || status === '200') expect(leaked, where).toEqual([])
       if (route === '/students/download') expect((await as(request, account, path)).status(), where).toBe(405)
     }

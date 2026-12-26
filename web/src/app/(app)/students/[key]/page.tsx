@@ -15,7 +15,7 @@ const day = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeZone: 'A
 
 export default async function StudentDetail({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params
-  const found = await asCurrentUser(async (db, user) => ({ user, data: await detail(db, user.role, key), status: await release(db) }), true)
+  const found = await asCurrentUser(async (db, user) => ({ user, data: await detail(db, user.role, key), status: await release(db) }), 'log')
   if (!found.data) notFound()
   const { student, employment, internships, programs, courses, lms } = found.data
   const mine = screens(found.user.role).includes(MINE)

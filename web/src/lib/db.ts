@@ -7,7 +7,12 @@ import { hash, newToken } from './session'
 
 types.setTypeParser(types.builtins.DATE, (text) => text) // 시간대에 따라 하루가 어긋나지 않게 문자열로 둔다
 
-export type User = { userId: number; role: Role }
+export type User = { userId: number; role: Role; issuer: string; demo: boolean }
+/** read: 보기만 한다. log: 보면서 열람 기록을 남긴다. manage: 관리 화면에서 바꾼다 */
+export type Mode = 'read' | 'log' | 'manage'
+
+/** 체험 계정은 여러 사람이 함께 쓴다. 한 사람이 바꾸면 다른 사람의 화면이 바뀌므로 관리 화면은 보기만 한다 */
+export class DemoReadOnly extends Error {}
 
 const shared = globalThis as { pool?: Pool }
 
@@ -53,21 +58,25 @@ const nameless = (error: unknown) => (error instanceof DatabaseError ? Object.as
  * 문맥은 트랜잭션이 끝나면 사라지므로 접속을 다시 써도 앞사람의 권한이 남지 않는다.
  * 한 화면의 조회를 모두 work 안에서 하면 도중에 게시가 바뀌어도 옛 값과 새 값이 섞이지 않는다.
  * 세션이 없거나 끝났거나 계정이 막혔으면 null. 체험 로그인을 끄면 이미 로그인한 체험 계정도 막힌다.
- * 열람 기록을 남기는 화면만 write를 켠다. 기록과 조회가 한 트랜잭션이므로 기록에 실패하면 아무것도 돌려주지 않는다.
+ * 기록과 조회가 한 트랜잭션이므로 기록에 실패하면 아무것도 돌려주지 않는다.
+ * ip는 열람 기록과 변경 이력에 남는다. 체험 계정은 공개 데모를 찾은 실제 사람의 주소이므로 남기지 않는다.
  */
-export async function asUser<T>(token: string, work: (db: PoolClient, user: User) => Promise<T>, write = false): Promise<T | null> {
+export async function asUser<T>(token: string, work: (db: PoolClient, user: User) => Promise<T>, mode: Mode = 'read', ip = ''): Promise<T | null> {
   const db = await pool().connect()
   let broken = false
   try {
-    await db.query(`begin isolation level repeatable read ${write ? 'read write' : 'read only'}`)
+    await db.query(`begin isolation level repeatable read ${mode === 'read' ? 'read only' : 'read write'}`)
     const { rows } = await db.query(
       `select user_id, role, issuer, set_config('app.user_id', user_id::text, true), set_config('app.role', role, true),
-         set_config('app.university_id', coalesce(university_id::text, ''), true), set_config('app.person_key', coalesce(person_key::text, ''), true)
+         set_config('app.university_id', coalesce(university_id::text, ''), true), set_config('app.person_key', coalesce(person_key::text, ''), true),
+         set_config('app.client_ip', case when issuer like 'demo:%' then '' else $2 end, true)
        from svc.session_lookup($1)`,
-      [hash(token)],
+      [hash(token), ip],
     )
     const user = rows[0] && (demoEnabled() || !isDemo(rows[0].issuer)) ? rows[0] : null
-    const result = user ? await work(db, { userId: user.user_id, role: user.role }) : null
+    const demo = !!user && isDemo(user.issuer)
+    if (demo && mode === 'manage') throw new DemoReadOnly()
+    const result = user ? await work(db, { userId: user.user_id, role: user.role, issuer: user.issuer, demo }) : null
     await db.query('commit')
     return result
   } catch (error) {

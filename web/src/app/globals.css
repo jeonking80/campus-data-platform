@@ -93,11 +93,17 @@ thead th { border-top: 0; font-size: 0.8125rem; color: var(--muted); }
 
 .card { padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.search label { display: grid; gap: 4px; font-size: 0.8125rem; color: var(--muted); }
+.search label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 100%; font-size: 0.8125rem; color: var(--muted); }
 .search input, .search select { font: inherit; font-size: 0.9375rem; min-height: 36px; max-width: 100%; padding: 4px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; }
 .bar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0.75rem; }
 .bar-row h2 { margin: 0; }
 .pages { margin-top: 12px; }
+fieldset.search { min-width: 0; padding: 0; border: 0; }
+fieldset:disabled { opacity: 0.6; }
+.result { min-height: 1.6em; font-size: 0.875rem; }
+.forms { display: grid; gap: 4px; }
+.wide { min-width: 20rem; white-space: normal; }
+.plain-list { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; padding: 0; list-style: none; }
 
 details { margin-top: 12px; }
 summary { padding: 8px 0; cursor: pointer; color: var(--link); }

@@ -3,8 +3,6 @@ import type { Role } from './roles'
 
 /** 학생 화면이 보여주는 것. 어느 학생이 보이는지는 RLS가 정한다 (데이터 설계서 10장) */
 
-/** 찾는 이름과 학번. 주소에 넣으면 서버의 접속 기록과 방문 기록에 남으므로 쿠키로 주고받는다 */
-export const SEARCH = { name: 'student-search', path: '/students' }
 export const PAGE = 50
 
 export const STATUS: Record<string, string> = { ENROLLED: '재학', ON_LEAVE: '휴학', COMPLETED: '수료', GRADUATED: '졸업', WITHDRAWN: '제적·자퇴' }
@@ -37,9 +35,6 @@ export const seesScores = (role: Role) => role === 'STUDENT' || role === 'PROFES
 
 export type Filter = { q: string; department: string; status: string }
 export type Listed = { student_key: string; student_no: string | null; full_name: string | null; department: string; status_code: string; grade_level: number | null; admission_year: number; graduated_on: string | null }
-
-/** 50자까지. 두 칸을 쓰는 글자(이모지 등)의 가운데를 자르면 쿠키에 담을 수 없으므로 글자 단위로 자른다 */
-export const cleanSearch = (text: unknown) => (typeof text === 'string' ? [...text.toWellFormed().normalize('NFC').replace(/\p{Cc}/gu, '').trim()].slice(0, 50).join('') : '')
 
 /** 목록과 내려받기가 함께 쓰는 열. 연락처와 성적은 넣지 않는다 */
 export const COLUMNS = ['학번', '이름', '학과', '학적 상태', '학년', '입학연도', '졸업일']
@@ -77,10 +72,11 @@ export async function record(db: PoolClient, resource: 'STUDENT_DETAIL' | 'STUDE
 
 export type Student = Listed & { college: string; phone: string | null; email: string | null }
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+export const isKey = (text: string) => UUID.test(text)
 
 /** 학생 한 명. 없는 학생과 볼 수 없는 학생은 똑같이 null이고, 보여줄 때는 먼저 기록한다 */
 export async function detail(db: PoolClient, role: Role, key: string) {
-  if (!UUID.test(key)) return null
+  if (!isKey(key)) return null
   const rows = async (query: string) => (await db.query(query, [key])).rows
   const [student] = (await rows(
     `select student_key, student_no, full_name, phone, email, d.name as department, d.college, status_code, grade_level, admission_year, graduated_on

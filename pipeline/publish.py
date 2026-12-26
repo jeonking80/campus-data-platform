@@ -288,6 +288,7 @@ class Publisher:
                     self.save_state(con, p, day, None if p.failed else self.save_release(con, p, day))
             if target:
                 self.switch(con, target)
+            con.execute("select svc.purge_logs()")
 
     def switch(self, con, target):
         con.execute("select svc.switch_active_slot(%s)", (target,))

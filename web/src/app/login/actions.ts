@@ -4,9 +4,9 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { endSession } from '@/lib/db'
 import { demoAccount } from '@/lib/demo'
+import { forgetSearches } from '@/lib/search'
 import { COOKIE } from '@/lib/session'
 import { farewell } from '@/lib/sso'
-import { SEARCH } from '@/lib/students'
 import { signIn } from './sign-in'
 
 /** 체험 로그인. 정해 둔 계정만 받으며, 로그인한 뒤에는 실제 로그인과 같은 세션과 권한을 거친다 */
@@ -22,6 +22,6 @@ export async function logout() {
   const token = jar.get(COOKIE)?.value
   const issuer = token ? await endSession(token) : null
   jar.delete(COOKIE)
-  jar.delete(SEARCH)
+  await forgetSearches()
   redirect((issuer && (await farewell(issuer))) || '/login')
 }

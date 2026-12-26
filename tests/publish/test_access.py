@@ -19,7 +19,7 @@ RESOURCES = {
     "학생, 개인정보, 취업, 실습, 비교과": ("student", "student_scope", "student_pii", "employment", "internship", "program_participation"),
     "교과목 이수": ("grade_record",), "성적 원점수": ("grade_score",), "LMS 이수": ("lms_enrollment",),
     "지표": ("metric_value", "metric_progress"), "실행 이력, 격리 사유": ("pipeline_run", "pipeline_year_count", "quarantine_item"),
-    "열람 기록": ("access_log",), "사용자 관리": ("user_account",), "대학 등록, SSO 설정": ("sso_config",), "대학 이름": ("university",),
+    "열람 기록": ("access_log",), "변경 이력": ("change_log",), "사용자 관리": ("user_account",), "대학 등록, SSO 설정": ("sso_config",), "대학 이름": ("university",),
     "학과, 기업": ("department", "company"), "교수 정보": ("professor",), "지도교수 배정": ("advisor_assignment",), "게시 정보 (기준일, 실패한 원천)": ("release", "published_university"), "로그인 세션": ("login_session",),
 }
 LOCKED = {"login_session"}         # 앱에 조회 권한이 없는 표. 조회하면 0행이 아니라 오류다
@@ -53,6 +53,7 @@ def allowed(scope, me, row, facts):
         "소속 학과": lambda: mine and row["department_key"] == facts["professor"].get((me["university_id"], me["person_key"])),
         "본인의 현재 배정": lambda: mine and row["professor_key"] == me["person_key"] and row["ended_on"] is None,
         "본인 조회": lambda: row["user_id"] == me["user_id"],
+        "대학, SSO 설정, 관리자·운영자 계정": lambda: row["target"] != "user_account" or bool({(row[k] or {}).get("role") for k in ("before", "after")} & {"UNIV_ADMIN", "PLATFORM_ADMIN", "DATA_OPERATOR"}),
         "대학 관리자·데이터 운영자, 본인": lambda: row["user_id"] == me["user_id"] or row["role"] in ("UNIV_ADMIN", "DATA_OPERATOR"),
     }[scope]()
 

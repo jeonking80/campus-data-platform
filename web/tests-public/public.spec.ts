@@ -3,7 +3,7 @@ import { LOCAL } from '../public.config'
 
 const PLACES = ['가온대학교', '누리대학교']
 const STAFF = ['대학 관리자', '취업지원 담당자', '사업단 담당자']
-const ACCOUNTS = [...PLACES.flatMap((p) => STAFF.map((s) => `${p} ${s}`)), '플랫폼 데이터 운영자']
+const ACCOUNTS = [...PLACES.flatMap((p) => STAFF.map((s) => `${p} ${s}`)), '플랫폼 플랫폼 관리자', '플랫폼 데이터 운영자']
 
 /** 공개 주소는 사람이 보는 속도로 연다. 막혔으면 화면의 차이로 보지 않고 바로 알린다 */
 async function open(page: Page, url: string) {
@@ -15,7 +15,7 @@ async function open(page: Page, url: string) {
 async function login(page: Page, name: string, base = '') {
   await open(page, `${base}/login`)
   await page.getByRole('button', { name, exact: true }).click()
-  await page.waitForURL(/dashboard|operations/)
+  await page.waitForURL(/dashboard|operations|admin/)
 }
 
 /** 메뉴와 고르는 칸을 따라 볼 수 있는 화면을 모두 열고, 주소마다 화면의 글자를 모은다 */
@@ -23,7 +23,8 @@ async function read(page: Page) {
   const seen = new Map<string, string>()
   const next = [new URL(page.url()).pathname]
   for (let path = next.shift(); path; path = next.shift()) {
-    if (seen.has(path) || path.startsWith('/students')) continue // 학생 상세는 아직 공개 데모에 올리지 않았다
+    // 학생 상세는 아직 공개 데모에 올리지 않았다. 관리 화면은 로컬에만 SSO 계정과 그 이력이 있어 아래에서 따로 본다
+    if (seen.has(path) || path.startsWith('/students') || path.startsWith('/admin')) continue
     await open(page, new URL(path, page.url()).href)
     await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
     seen.set(path, await page.locator('body').innerText())
@@ -34,7 +35,7 @@ async function read(page: Page) {
   return Object.fromEntries([...seen].sort())
 }
 
-for (const name of ACCOUNTS)
+for (const name of ACCOUNTS.filter((a) => a !== '플랫폼 플랫폼 관리자')) // 볼 수 있는 것이 관리 화면뿐이다
   test(`공개 화면이 같은 결과를 올린 로컬 화면과 같다: ${name}`, async ({ page, browser }) => {
     await login(page, name)
     const shown = await read(page)
@@ -46,6 +47,30 @@ for (const name of ACCOUNTS)
     expect(text).toContain('가상 데이터')
     expect(PLACES.filter((p) => text.includes(p))).toEqual(name.startsWith('플랫폼') ? PLACES : [name.split(' ')[0]])
     console.log(`${name}: 화면 ${Object.keys(shown).length}개`)
+  })
+
+for (const [name, menus] of [['가온대학교 대학 관리자', ['계정', '열람 기록', '변경 이력']], ['플랫폼 플랫폼 관리자', ['대학', 'SSO 설정', '계정', '변경 이력']]] as const)
+  test(`WEB-05 관리 화면은 보기만 하고, 꺼 둔 단추를 켜서 보내도 거부한다: ${name}`, async ({ page }) => {
+    await login(page, name)
+    await open(page, new URL('/admin', page.url()).href)
+    const links = page.getByRole('navigation', { name: '시스템 관리' }).getByRole('link')
+    expect(await links.allInnerTexts()).toEqual(menus)
+    for (const link of await links.evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).href))) {
+      await open(page, link)
+      await expect(page.locator('.alert')).toContainText('체험 계정으로는 볼 수만 있습니다')
+      for (const button of await page.locator('main form:not([role=search]) button').all()) await expect(button).toBeDisabled()
+    }
+    await open(page, new URL('/admin/accounts', page.url()).href)
+    const before = await page.locator('table').innerText()
+    await page.locator('table a').last().click()
+    await page.waitForURL(/accounts\/\d+/)
+    const form = page.getByRole('form', { name: '이름 바꾸기' })
+    await form.locator('fieldset').evaluate((f) => ((f as HTMLFieldSetElement).disabled = false))
+    await form.getByRole('textbox').fill('바뀌면 안 됨')
+    await form.getByRole('button').click()
+    await expect(form.getByRole('status')).toHaveText('체험 계정으로는 볼 수만 있습니다.')
+    await open(page, new URL('/admin/accounts', page.url()).href)
+    expect(await page.locator('table').innerText()).toBe(before)
   })
 
 async function session(browser: Browser, name: string): Promise<APIRequestContext> {

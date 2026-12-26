@@ -113,6 +113,7 @@ def upload(local, neon, univs):
             here, there = _Local(con, univ), remote[univ.id]
             work += [here.context, here.not_older(), *here.changes(there), *here.checks()]
             results[univ.code] = here.shown, len(here.releases - there["releases"])
+    work.append("select svc.purge_logs()")
     try:
         neon.run(*work)
     except NeonError as e:

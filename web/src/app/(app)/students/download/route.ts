@@ -2,7 +2,8 @@ import type { NextRequest } from 'next/server'
 import { tryCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
 import { screens, STUDENTS } from '@/lib/roles'
-import { cells, cleanSearch, COLUMNS, list, record } from '@/lib/students'
+import { cleanSearch } from '@/lib/search'
+import { cells, COLUMNS, list, record } from '@/lib/students'
 import { xlsx } from '@/lib/xlsx'
 
 /** 목록에 보이는 것과 같은 행과 열을 모든 쪽에 걸쳐 내려받는다. 조건은 쿠키가 아니라 누른 화면의 것을 쓴다. 받은 학생을 모두 열람 기록에 남긴다 */
@@ -18,7 +19,7 @@ export async function POST(request: NextRequest) {
     const rows = await list(db, filter)
     await record(db, 'STUDENT_DOWNLOAD', rows.map((r) => r.student_key))
     return { rows, day: (await release(db))?.asOf ?? null }
-  }, true)
+  }, 'log')
   if (!found) return new Response(null, { status: 303, headers: { location: '/login' } })
   if (!found.value) return new Response(null, { status: 404 })
   return new Response(new Uint8Array(xlsx('학생 목록', [COLUMNS, ...found.value.rows.map(cells)])), {

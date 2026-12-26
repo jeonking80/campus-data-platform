@@ -27,16 +27,16 @@ def structure():
 
 
 def universities(univs):
-    """[(SQL, 값들)]"""
+    """[(SQL, 값들)]. 처음 한 번만 넣는다. 그 뒤로는 시스템 관리 화면에서 바꾼 것을 덮어쓰지 않는다"""
     return [("""insert into svc.university values (%s, %s, %s, %s)
-                on conflict (university_id) do update set code = excluded.code, name = excluded.name, sido_code = excluded.sido_code""", (u.id, u.code, u.name, u.sido)) for u in univs]
+                on conflict (university_id) do nothing""", (u.id, u.code, u.name, u.sido)) for u in univs]
 
 
 def accounts(univs):
     """체험 로그인의 계정 (web/src/lib/demo.ts). 비밀번호는 없고, 웹에서 체험 로그인을 켰을 때만 쓸 수 있다"""
-    issuers = [(f"demo:{u.code}", u.id, DEMO_ROLES) for u in univs] + [("demo:PLATFORM", None, ("DATA_OPERATOR",))]
+    issuers = [(f"demo:{u.code}", u.id, DEMO_ROLES) for u in univs] + [("demo:PLATFORM", None, ("PLATFORM_ADMIN", "DATA_OPERATOR"))]
     return [("insert into svc.sso_config (issuer, university_id, client_id) values (%s, %s, 'demo') on conflict (issuer) do nothing", (issuer, univ)) for issuer, univ, _ in issuers] + [
-        ("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) on conflict (issuer, subject) do nothing", (univ, issuer, role, role))
+        ("insert into svc.user_account (university_id, issuer, subject, role, display_name) values (%s, %s, %s, %s, '체험 계정') on conflict (issuer, subject) do nothing", (univ, issuer, role, role))
         for issuer, univ, roles in issuers for role in roles]
 
 

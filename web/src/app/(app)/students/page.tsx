@@ -1,20 +1,21 @@
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { Pager } from '@/components/pager'
 import { ReleaseStatus } from '@/components/release-status'
 import { Table } from '@/components/table'
 import { asCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
 import { MINE, screens, STUDENTS } from '@/lib/roles'
-import { cells, cleanSearch, COLUMNS, count, departments, list, PAGE, SEARCH, STATUS } from '@/lib/students'
+import { address, searched, STUDENT_SEARCH } from '@/lib/search'
+import { cells, COLUMNS, count, departments, list, PAGE, STATUS } from '@/lib/students'
 import { search } from './actions'
 
 export const metadata: Metadata = { title: STUDENTS.name }
 
 export default async function Students({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const asked = await searchParams
-  const q = cleanSearch((await cookies()).get(SEARCH.name)?.value)
+  const q = await searched(STUDENT_SEARCH)
   const found = await asCurrentUser(async (db, user) => {
     const all = { q: '', department: '', status: '' }
     const own = screens(user.role)
@@ -37,7 +38,7 @@ export default async function Students({ searchParams }: { searchParams: Promise
     )
 
   const { filter, total, page, pages } = found
-  const to = (n: number) => `/students?${new URLSearchParams({ ...(filter.department && { department: filter.department }), ...(filter.status && { status: filter.status }), page: String(n) })}`
+  const to = (n: number) => address(STUDENTS.href, { department: filter.department, status: filter.status, page: n })
   return (
     <>
       <h1>{STUDENTS.name}</h1>
@@ -116,20 +117,7 @@ export default async function Students({ searchParams }: { searchParams: Promise
                 })}
               </Table>
             )}
-            {pages > 1 && (
-              <nav className="years pages" aria-label="쪽">
-                {page > 1 && (
-                  <Link href={to(page - 1)} prefetch={false}>
-                    이전
-                  </Link>
-                )}
-                {page < pages && (
-                  <Link href={to(page + 1)} prefetch={false}>
-                    다음
-                  </Link>
-                )}
-              </nav>
-            )}
+            <Pager before={page > 1 && to(page - 1)} after={page < pages && to(page + 1)} />
             <p className="help">역할에 따라 볼 수 있는 학생만 보입니다. 이름을 누르면 상세 정보가 열리고, 상세 열람과 내려받기는 누구의 정보를 보았는지 기록됩니다.</p>
           </section>
         </>

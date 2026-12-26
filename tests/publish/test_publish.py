@@ -590,6 +590,19 @@ def test_pub33_reader_and_reset_do_not_wait_for_each_other(published):
     assert result == [BOTH]
 
 
+def test_publishing_removes_expired_logs(world):
+    """ROL-15 게시할 때마다 2년이 지난 열람 기록과 3년이 지난 변경 이력을 지운다. 기간이 남은 것은 그대로 둔다"""
+    world.save(ONE)
+    world.sql("insert into svc.sso_config (issuer, university_id, client_id) values ('https://idp.example/log', 1, 'web')")
+    world.sql("insert into svc.user_account (university_id, issuer, subject, role) values (1, 'https://idp.example/log', 'x', 'CAREER_STAFF')")
+    world.sql("""insert into svc.access_log (accessed_at, university_id, user_id, role, student_key, resource)
+                 select now() - make_interval(days => d), 1, user_id, role, gen_random_uuid(), d::text from svc.user_account, unnest(array[0, 700, 740]) d""")
+    world.sql("insert into svc.change_log (changed_at, for_platform, target, target_key, action) select now() - make_interval(days => d), true, 'university', d::text, 'UPDATE' from unnest(array[740, 1090, 1100]) d")
+    assert world.publish(ONE) == {"GAON": [], "NURI": []}
+    assert [r["resource"] for r in world.sql("select resource from svc.access_log order by 1")] == ["0", "700"]
+    assert [r["target_key"] for r in world.sql("select target_key from svc.change_log where changed_at < now() - interval '1 day' order by changed_at")] == ["1090", "740"]
+
+
 # ── 준비 명령 ────────────────────────────────────────────
 def test_prepare_does_not_touch_a_changed_schema(published, databases, monkeypatch, tmp_path):
     admin, name, _ = databases
@@ -603,6 +616,10 @@ def test_prepare_does_not_touch_a_changed_schema(published, databases, monkeypat
     with pytest.raises(service_db.SchemaChanged):
         service_db.prepare(admin, name, {}, UNIVS.values())
     assert published.snapshot() == before
+    published.sql("update svc.university set name = '화면에서 바꾼 이름' where university_id = 1")
+    monkeypatch.undo()
+    service_db.prepare(admin, name, {}, UNIVS.values())
+    assert published.sql("select name from svc.university where university_id = 1")[0]["name"] == "화면에서 바꾼 이름"
     service_db.prepare(admin, name, {}, UNIVS.values(), reset=True)
     assert published.screen("GAON") is None and published.sql("select count(*) n from svc.university")[0]["n"] == 2
 
