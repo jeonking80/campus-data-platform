@@ -53,7 +53,7 @@ def allowed(scope, me, row, facts):
         "소속 학과": lambda: mine and row["department_key"] == facts["professor"].get((me["university_id"], me["person_key"])),
         "본인의 현재 배정": lambda: mine and row["professor_key"] == me["person_key"] and row["ended_on"] is None,
         "본인 조회": lambda: row["user_id"] == me["user_id"],
-        "대학, SSO 설정, 관리자·운영자 계정": lambda: row["target"] != "user_account" or bool({(row[k] or {}).get("role") for k in ("before", "after")} & {"UNIV_ADMIN", "PLATFORM_ADMIN", "DATA_OPERATOR"}),
+        "대학, SSO 설정, 관리자·운영자 계정": lambda: row["target"] != "user_account" or bool(facts["roles"][row["change_id"]] & {"UNIV_ADMIN", "PLATFORM_ADMIN", "DATA_OPERATOR"}),
         "대학 관리자·데이터 운영자, 본인": lambda: row["user_id"] == me["user_id"] or row["role"] in ("UNIV_ADMIN", "DATA_OPERATOR"),
     }[scope]()
 
@@ -62,12 +62,23 @@ def text(rows):
     return sorted(json.dumps(r, default=str, sort_keys=True) for r in rows)
 
 
+def roles_at(changes):
+    """{이력 번호: 바꾸기 전과 뒤의 역할}. 이름이나 상태만 바꾼 이력에는 역할이 없으므로 앞의 이력에서 이어 온다"""
+    now, found = {}, {}
+    for c in sorted((c for c in changes if c["target"] == "user_account"), key=lambda c: c["change_id"]):
+        before = now.get(c["target_key"])
+        now[c["target_key"]] = (c["after"] or {}).get("role", before)
+        found[c["change_id"]] = {before, now[c["target_key"]]}
+    return found
+
+
 class Service:
     def __init__(self, world, users):
         self.world, self.users = world, users
         self.active = world.active
         self.tables = {t: self.seen_by_owner(t) for tables in RESOURCES.values() for t in tables}
         self.facts = {
+            "roles": roles_at(self.tables["change_log"]),
             "student": {(r["university_id"], r["student_key"]): r for r in self.tables["student"]},
             "advising": {(r["university_id"], r["professor_key"], r["student_key"]) for r in self.tables["advisor_assignment"] if r["ended_on"] is None},
             "interns": {(r["university_id"], r["student_key"]) for r in self.tables["internship"]},
@@ -119,6 +130,11 @@ def service(tmp_path_factory):
         accounts = [(u.id, role, p) for c, u in UNIVS.items() for role in UNIV_ROLES for p in people[c].get(role, [None])] + [(u.id, "UNIV_ADMIN", None) for u in UNIVS.values()] + [(None, r, None) for r in ("PLATFORM_ADMIN", "DATA_OPERATOR") * 2]     # 관리자는 동료가 있어야 서로의 권한을 볼 수 있다
         users = [world.sql("insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s) returning *", (u, ISSUER[u], f"user{i}", role, p))[0]
                  for i, (u, role, p) in enumerate(accounts)]
+        for u in UNIVS.values():                 # 바꾼 이력. 이름과 상태만 바꾸면 이력에 역할이 적히지 않는다
+            for start in ("UNIV_ADMIN", "CAREER_STAFF"):
+                (made,) = world.sql("insert into svc.user_account (university_id, issuer, subject, role) values (%s, %s, %s, %s) returning user_id", (u.id, ISSUER[u.id], f"changed {start}", start))
+                for change in ("display_name = '새 이름'", "role = 'UNIV_ADMIN'", "display_name = '관리자'", "role = 'CAREER_STAFF'", "is_active = false"):
+                    world.sql(f"update svc.user_account set {change} where user_id = %s", (made["user_id"],))
         for me in users:
             if me["university_id"]:
                 world.sql("insert into svc.access_log (university_id, user_id, role, student_key, resource) values (%s, %s, %s, gen_random_uuid(), 'student_detail')", (me["university_id"], me["user_id"], me["role"]))

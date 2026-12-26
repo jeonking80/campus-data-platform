@@ -80,7 +80,11 @@ export async function addIssuer(_: Result, form: FormData): Promise<Result> {
   if (!found || 'ok' in found) return found
   const university = form.get('university') === 'platform' ? null : number(form, 'university')
   if (university === 0) return wrong('대학을 고르세요.')
-  return save(async (db) => (await db.query('insert into svc.sso_config (issuer, university_id, client_id) values ($1, $2, $3)', [found.issuer, university, found.client])).rowCount ?? 0)
+  return save(async (db) => {
+    const known = university === null || (await db.query('select from svc.university where university_id = $1', [university])).rowCount
+    if (!known) return '대학을 고르세요.'
+    return (await db.query('insert into svc.sso_config (issuer, university_id, client_id) values ($1, $2, $3)', [found.issuer, university, found.client])).rowCount ?? 0
+  })
 }
 
 export async function editIssuer(_: Result, form: FormData): Promise<Result> {

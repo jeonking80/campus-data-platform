@@ -216,6 +216,12 @@ test('플랫폼 관리자가 등록한 대학의 첫 관리자가 그 대학의 
     }
     await register(server.issuer.replace(/127\.0\.0\.1|localhost/, (h) => (h === 'localhost' ? '127.0.0.1' : 'localhost')))
     await expect(sso.getByRole('status')).toContainText('로그인 서버에서 설정을 읽지 못했습니다')
+    for (const issuer of [`${server.issuer}/`, `${server.issuer}/.well-known/openid-configuration`]) {
+      await sso.getByLabel('클라이언트 ID').fill('')
+      await register(issuer)
+      await expect(sso.getByRole('status'), issuer).toContainText('로그인 서버에서 설정을 읽지 못했습니다')
+      expect(await sql('select issuer from svc.sso_config where university_id = $1', [id]), issuer).toEqual([])
+    }
     await register(server.issuer)
     await expect(sso.getByRole('status')).toHaveText(DONE)
     expect(await sql('select issuer, client_id from svc.sso_config where university_id = $1', [id])).toEqual([{ issuer: server.issuer, client_id: 'campus-web' }])
