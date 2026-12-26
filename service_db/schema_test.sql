@@ -322,7 +322,17 @@ commit;
 
 \echo '── CI 구조 검사'
 reset role;
-select t.eq('RLS 강제가 빠진 테이블(파티션 포함, 예외 1개)', (select count(*) from pg_class where relnamespace='svc'::regnamespace and relkind in ('r','p') and relname<>'published_state' and not (relrowsecurity and relforcerowsecurity)), 0);
+create view t.no_rls as select relname from pg_class where relnamespace='svc'::regnamespace and relkind in ('r','p') and relname<>'published_state' and not (relrowsecurity and relforcerowsecurity);
+create view t.no_policy as select relname from pg_class c where relnamespace='svc'::regnamespace and relkind in ('r','p') and not relispartition and relname<>'published_state' and has_table_privilege('app_user', c.oid, 'select')
+  and not exists (select 1 from pg_policy p where p.polrelid=c.oid and (select oid from pg_roles where rolname='app_user') = any (p.polroles) and p.polcmd in ('r','*'));
+select t.eq('RLS 강제가 빠진 테이블(파티션 포함, 예외 1개)', (select count(*) from t.no_rls), 0);
+select t.eq('앱이 읽을 권한은 있는데 정책이 없는 테이블', (select count(*) from t.no_policy), 0);
+begin;   -- 새 테이블에서 빠뜨리면 위의 두 검사가 찾는다
+  create table svc.memo (university_id int); grant select on svc.memo to app_user;
+  select t.eq('RLS를 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_rls where relname='memo'), 1), t.eq('정책을 빠뜨린 새 테이블을 찾음', (select count(*) from t.no_policy where relname='memo'), 1) \g /dev/null
+  alter table svc.memo enable row level security;
+  select t.eq('RLS를 켜기만 하고 강제하지 않은 테이블을 찾음', (select count(*) from t.no_rls where relname='memo'), 1);
+rollback;
 select t.eq('앱·게시 계정에 직접 권한이 있는 파티션', (select count(*) from pg_class c, unnest(array['app_user','publisher']) r where relnamespace='svc'::regnamespace and relispartition and relkind='r' and has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate')), 0);
 select t.eq('security_invoker가 없는 뷰와 Materialized View', (select count(*) from pg_class where relnamespace='svc'::regnamespace and (relkind='m' or relkind='v' and not coalesce(reloptions::text ~ 'security_invoker=(true|on|1)', false))), 0);
 select t.eq('허용 목록 밖의 SECURITY DEFINER', (select count(*) from pg_proc where pronamespace='svc'::regnamespace and prosecdef and proname not in ('auth_lookup','sso_lookup','reset_inactive_slot','analyze_inactive_slot','switch_active_slot')), 0);

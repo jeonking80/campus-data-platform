@@ -79,6 +79,6 @@ test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 
     const answer = await request.get(path, { maxRedirects: 0 })
     expect([answer.status(), answer.headers().location]).toEqual([307, '/login'])
   }
-  const [saved] = await page.context().cookies()
-  expect(saved).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax' })
+  const cookies = await page.context().cookies()
+  expect(cookies.find((c) => c.name === 'session')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax' })
 })

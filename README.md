@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-**1단계(데이터 핵심)** 를 마치고 **2단계(첫 공개)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다.
+**1단계(데이터 핵심)** 와 **2단계(첫 공개)** 를 마치고 **3단계(로그인과 권한)** 를 만들고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다.
 
 **공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 첫 화면이 2초쯤 걸립니다)
 
@@ -16,7 +16,7 @@
 | [데이터 설계서](docs/01_data-design.md) | 원천, 수집, 격리, 재실행, 게시, 권한 |
 | [지표 정의서](docs/02_metric-definitions.md) | 지표 산식과 비공개 규칙 |
 | [시험 목록](docs/03_test-scenarios.md) | 단계별 시험과 기대 결과 |
-| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md) | 실행한 시험과 실측값 |
+| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md) | 실행한 시험과 실측값 |
 
 ## 로컬 실행
 
@@ -175,7 +175,7 @@ uv run python tests/web/run.py
 
 로컬에서 게시하고 확인한 결과를 Neon에 그대로 옮깁니다. 지금은 지표, 게시 상태, 실행 이력, 격리 목록만 올리고 학생 상세는 올리지 않습니다. Neon의 HTTPS용 SQL 주소를 쓰므로 PostgreSQL 접속 포트가 막힌 곳에서도 됩니다.
 
-이 프로젝트만 쓰는 Neon 프로젝트를 PostgreSQL 17로 만들고, 소유자 역할의 접속 주소를 `.env`에 `NEON_DATABASE_URL=postgresql://...` 한 줄로 더합니다. 풀링이 없는 주소(`-pooler`가 없는 것)를 씁니다. 그다음 준비 명령을 처음 한 번 실행합니다.
+이 프로젝트만 쓰는 Neon 프로젝트를 PostgreSQL 17, 싱가포르(화면을 실행하는 곳과 같은 지역)로 만들고, `app_user`와 `publisher` 역할은 Neon 화면에서 미리 만들지 않습니다. RLS를 우회하는 권한이 붙어 준비 명령이 거부합니다. 소유자 역할의 접속 주소를 `.env`에 `NEON_DATABASE_URL=postgresql://...` 한 줄로 더합니다. 풀링이 없는 주소(`-pooler`가 없는 것)를 씁니다. 그다음 준비 명령을 처음 한 번 실행합니다.
 
 ```bash
 python3 scripts/init_env.py
@@ -199,15 +199,15 @@ uv run pytest tests/local/test_neon.py -s
 
 ### 화면을 Vercel에 배포하기
 
-`main`에 올리면 Vercel이 `web` 폴더를 배포합니다. 처음 한 번 이 저장소를 연결한 Vercel 프로젝트를 만들어 Root Directory를 `web`으로 정하고, Production 환경 변수를 넣습니다. 함수의 위치(Neon과 같은 싱가포르)는 `web/vercel.json`에 있습니다.
+`main`에 올리면 Vercel이 `web` 폴더를 배포합니다. 처음 한 번 이 저장소를 연결한 Vercel 프로젝트를 만들어 Root Directory를 `web`으로 정하고, 환경 변수를 **Production에만** 넣습니다. 앞의 두 값은 Sensitive로 저장합니다. 함수의 위치(Neon과 같은 싱가포르)는 `web/vercel.json`에 있습니다.
 
 | 이름 | 값 |
 |---|---|
-| `DATABASE_URL` | `app_user`의 접속 주소. 비밀번호는 `.env`의 `NEON_APP_USER_PASSWORD`, 호스트는 풀링 주소(`-pooler`가 있는 것), 끝에 `?sslmode=verify-full` |
+| `DATABASE_URL` | `postgresql://app_user:비밀번호@풀링호스트/neondb?sslmode=verify-full`. 비밀번호는 `.env`의 `NEON_APP_USER_PASSWORD`, 풀링 호스트는 이름에 `-pooler`가 있는 것, `neondb`는 Neon의 데이터베이스 이름 |
 | `SESSION_SECRET` | 새로 만든 32자 이상의 무작위 값. 로컬과 다른 값을 씀 |
 | `DEMO_LOGIN` | `1` |
 
-배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 3분쯤 걸립니다.
+배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. `DEMO_URL`에는 배포한 주소를 넣고, 로컬 `service-db`에는 올린 것과 같은 결과가 있어야 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 3분쯤 걸립니다.
 
 ```bash
 DEMO_URL=https://campus-data-platform-lac.vercel.app npm --prefix web test -- -c public.config.ts

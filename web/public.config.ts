@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test'
 const { DEMO_URL, HTTPS_PROXY } = process.env
 if (!DEMO_URL) throw new Error('DEMO_URL에 공개 주소를 넣고 실행하세요')
 
-export const LOCAL = 'http://localhost:3103'
+export const LOCAL = 'http://127.0.0.1:3103'
 
 /** 배포한 뒤에 공개 주소를 확인한다. 같은 결과를 올린 로컬 화면(web/.env.local의 DB)을 함께 띄워 비교한다 */
 export default defineConfig({
