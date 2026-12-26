@@ -12,6 +12,7 @@ const WAIT = 60_000
  * {표: 행 수}나 거부한 이유를 돌려준다. univ는 요청이 아니라 로그인한 계정에서 와야 한다.
  */
 export async function submit(file: File, univ: string, folder: string): Promise<{ rows: Record<string, number> } | { rejected: string }> {
+  const body = Buffer.from(await file.arrayBuffer())
   const child = spawn('uv', ['run', '--no-sync', 'python', '-m', 'pipeline.industry', '--univ', univ, '--inbox', folder], {
     cwd: join(/* turbopackIgnore: true */ process.cwd(), '..'),
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -19,7 +20,7 @@ export async function submit(file: File, univ: string, folder: string): Promise<
   })
   const done = new Promise<number | null>((resolve, reject) => child.on('error', reject).on('close', resolve))
   child.stdin.on('error', () => {}) // 다 읽기 전에 끝난 것. 아래의 종료 코드로 알린다
-  child.stdin.end(Buffer.from(await file.arrayBuffer()))
+  child.stdin.end(body)
   const [code, out] = await Promise.all([done, buffer(child.stdout)])
   if (code !== 0) throw new Error(`실적 파일을 검사하는 명령이 끝나지 않음 (종료 코드 ${code})`)
   return JSON.parse(out.toString())
