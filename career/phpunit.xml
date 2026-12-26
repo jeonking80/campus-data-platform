@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="vendor/autoload.php" colors="true" cacheResult="false" failOnWarning="true">
+    <testsuites>
+        <testsuite name="career"><directory>tests</directory></testsuite>
+    </testsuites>
+    <php>
+        <!-- 시험마다 표를 지우고 다시 만들므로 언제나 시험용 DB를 쓴다 -->
+        <server name="APP_ENV" value="testing" force="true"/>
+        <server name="APP_KEY" value="base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" force="true"/>
+        <server name="DB_DATABASE" value="career_test" force="true"/>
+        <server name="BCRYPT_ROUNDS" value="4" force="true"/>
+    </php>
+</phpunit>

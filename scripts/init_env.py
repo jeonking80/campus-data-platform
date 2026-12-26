@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """로컬 실행에 쓸 비밀번호와 S3 접근 키를 만든다. 이미 있는 값은 바꾸지 않고 빠진 것만 더한다. 실행: python3 scripts/init_env.py"""
+import base64
 import json
 import os
 import secrets
@@ -8,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUCKETS = ("lake-raw", "lake-quarantine", "lake-refined", "lake-pii")
-PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER", "NEON_APP_USER", "SSO_USER")
+PASSWORDS = ("ORACLE_ADMIN", "LMS_ADMIN", "SERVICE_ADMIN", "ORACLE_READER", "LMS_READER", "OPS", "PUBLISHER", "APP_USER", "NEON_APP_USER", "SSO_USER", "CAREER")
 # 작업마다 필요한 버킷만 허용한다 (데이터 설계서 5장)
 IDENTITIES = {
     "COLLECTOR": ["Read:lake-raw", "List:lake-raw", "Write:lake-raw"],
@@ -23,6 +24,18 @@ IDENTITIES = {
 def main():
     root_env()
     web_env()
+    career_env()
+
+
+def career_env():
+    """취업관리 시스템(Laravel)의 설정. 세션을 암호화할 키와 DB 비밀번호"""
+    path = ROOT / "career" / ".env"
+    if path.exists():
+        return
+    env = dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if "=" in line)
+    key = base64.b64encode(secrets.token_bytes(32)).decode()
+    write(path, f"APP_KEY=base64:{key}\nDB_PORT={env.get('LMS_PORT', 5433)}\nDB_PASSWORD={env['CAREER_PASSWORD']}\n", 0o600)
+    print("만들었습니다: career/.env")
 
 
 def web_env():
