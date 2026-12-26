@@ -1,15 +1,22 @@
 /** 지표의 이름과 단위 (지표 정의서 1장). 계산은 하지 않는다 */
-type Metric = { name: string; unit: '%' | '개' | '명'; parts?: [string, string] }
+type Metric = { name: string; unit: '%' | '개' | '명'; parts?: [string, string]; max?: string }
 
 export const METRICS = {
   EMP_RATE: { name: '취업률', unit: '%', parts: ['취업자', '취업대상자'] },
   EMP_INFO_RATE: { name: '취업 정보 확보율', unit: '%', parts: ['상태 확인', '졸업자'] },
   LOCAL_SETTLE_RATE: { name: '지역 정주율', unit: '%', parts: ['지역 내 취업자', '취업자'] },
+  LOCAL_EMP_COUNT: { name: '지역 내 취업자', unit: '명' },
+  LOCAL_EMP_RATE: { name: '지역 내 취업률', unit: '%', parts: ['지역 내 취업자', '취업대상자'] },
+  OUTSIDE_EMP_RATE: { name: '지역 외 취업률', unit: '%', parts: ['지역 외 취업자', '취업대상자'] },
+  WEIGHTED_EMP_RATE: { name: '사업용 가중 취업률', unit: '%', parts: ['가중치를 곱한 취업자', '취업대상자'], max: '최대 70%' },
   LMS_COMPLETION_RATE: { name: '교육 이수율', unit: '%', parts: ['이수', '수강 등록'] },
   PROGRAM_PART_RATE: { name: '비교과 참여율', unit: '%', parts: ['참여 학생', '재학생'] },
   PROGRAM_COMPLETION_RATE: { name: '비교과 이수율', unit: '%', parts: ['이수', '참여'] },
   COMPANY_COUNT: { name: '참여 기업', unit: '개' },
   INTERN_STUDENTS: { name: '현장실습 참여 학생', unit: '명' },
+  INTERN_COMPLETION_RATE: { name: '현장실습 수료율', unit: '%', parts: ['수료한 실습', '전체 실습'] },
+  INTERN_STUDENT_RATE: { name: '현장실습 이수학생 비율', unit: '%', parts: ['수료한 재학생', '재학생'] },
+  INTERN_WEIGHTED_RATE: { name: '사업용 가중 이수학생 비율', unit: '%', parts: ['가중치의 합', '대상 학과 재학생'], max: '최대 150%' },
   GRAD_QUARANTINED_COUNT: { name: '졸업자 격리', unit: '명' },
   UNREGISTERED_COUNT: { name: '미상(미등록)', unit: '명' },
   QUARANTINED_COUNT: { name: '미상(격리)', unit: '명' },
@@ -43,7 +50,7 @@ export const PERIOD_HELP = {
   FINAL: null,
 }
 
-const STATUS = { SUPPRESSED: '비공개', NOT_COMPUTABLE: '계산 불가' }
+export const STATUS = { SUPPRESSED: '비공개', NOT_COMPUTABLE: '계산 불가' }
 const whole = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
 const rate = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
@@ -53,9 +60,23 @@ export type Shown = { kind: 'OK' | 'SUPPRESSED' | 'NOT_COMPUTABLE' | 'NO_DATA'; 
 export function show(code: MetricCode, row: Row | undefined): Shown {
   if (!row) return { kind: 'NO_DATA', text: '데이터 없음' }
   if (row.status !== 'OK') return { kind: row.status, text: STATUS[row.status] }
-  const { unit } = METRICS[code]
-  return { kind: 'OK', text: unit === '%' ? `${rate.format(Number(row.value))}%` : `${whole.format(Number(row.value))}${unit}` }
+  return { kind: 'OK', text: amount(code, row.value) }
 }
+
+/** 단위를 붙인 숫자. 비율은 소수 첫째 자리까지 */
+export function amount(code: MetricCode, value: string | null): string {
+  const { unit } = METRICS[code]
+  return unit === '%' ? `${rate.format(Number(value))}%` : `${whole.format(Number(value))}${unit}`
+}
+
+/** 부호를 붙인 차이. 비율은 %p, 건수는 단위 그대로 */
+export function difference(code: MetricCode, value: string | null): string {
+  const { unit } = METRICS[code]
+  return signed(value) + (unit === '%' ? `${rate.format(Math.abs(Number(value)))}%p` : `${whole.format(Math.abs(Number(value)))}${unit}`)
+}
+
+export const percent = (value: string | null) => `${rate.format(Number(value))}%`
+export const signed = (value: string | null) => (Number(value) > 0 ? '+' : Number(value) < 0 ? '−' : '')
 
 /** 비율의 분자와 분모. '취업자 480 / 취업대상자 720' */
 export function parts(code: MetricCode, row: Row | undefined): string | null {
@@ -64,12 +85,9 @@ export function parts(code: MetricCode, row: Row | undefined): string | null {
   return `${names[0]} ${whole.format(Number(row.numerator))} / ${names[1]} ${whole.format(Number(row.denominator))}`
 }
 
-/** 전년 비교. 비율은 %p, 건수는 단위 그대로 */
+/** 전년 비교 */
 export function change(code: MetricCode, row: Row | undefined): string | null {
   if (row?.status !== 'OK' || row.yoy_status === 'NOT_APPLICABLE') return null
   if (row.yoy_status !== 'OK') return `전년 비교 ${STATUS[row.yoy_status]}`
-  const { unit } = METRICS[code]
-  const diff = Number(row.yoy_diff)
-  if (diff === 0) return '전년과 같음'
-  return `전년보다 ${diff > 0 ? '+' : '−'}${unit === '%' ? `${rate.format(Math.abs(diff))}%p` : `${whole.format(Math.abs(diff))}${unit}`}`
+  return Number(row.yoy_diff) === 0 ? '전년과 같음' : `전년보다 ${difference(code, row.yoy_diff)}`
 }

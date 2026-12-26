@@ -272,7 +272,9 @@ begin; select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
 commit;
 begin; select t.ctx(1,4,'PROJECT_STAFF') \g /dev/null
   select t.eq('사업단: 실습 참여 학생', (select count(*) from svc.student), 860), t.eq('사업단: 실습', (select count(*) from svc.internship), 860),
-         t.eq('사업단: 교과목', (select count(*) from svc.grade_record), 0), t.eq('사업단: 원점수', (select count(*) from svc.grade_score), 0) \g /dev/null
+         t.eq('사업단: 교과목', (select count(*) from svc.grade_record), 0), t.eq('사업단: 원점수', (select count(*) from svc.grade_score), 0),
+         t.eq('사업단: 실행 이력', (select count(*) from svc.pipeline_run), 1),
+         t.eq('사업단: 조사연도별 건수', (select count(*) from svc.pipeline_year_count), 0), t.eq('사업단: 격리 사유', (select count(*) from svc.quarantine_item), 0) \g /dev/null
 commit;
 begin; select t.ctx(1,5,'UNIV_ADMIN') \g /dev/null
   select t.eq('대학 관리자: 학생', (select count(*) from svc.student), 0), t.eq('대학 관리자: 개인정보', (select count(*) from svc.student_pii), 0),
@@ -300,6 +302,8 @@ begin; select t.ctx(null,8,'DATA_OPERATOR') \g /dev/null
   select t.eq('데이터 운영자: 실행 이력', (select count(*) from svc.pipeline_run), 1), t.eq('데이터 운영자: 조사연도별 건수', (select count(*) from svc.pipeline_year_count), 2), t.eq('데이터 운영자: 개인정보', (select count(*) from svc.student_pii), 0),
          t.eq('데이터 운영자: 학생', (select count(*) from svc.student), 0) \g /dev/null
 commit;
+begin; select t.ctx(2,4,'PROJECT_STAFF') \g /dev/null
+  select t.eq('다른 대학 사업단에게 실행 이력은 0건', (select count(*) from svc.pipeline_run), 0); commit;
 begin; select t.ctx(2,3,'CAREER_STAFF') \g /dev/null
   select t.eq('취업지원에게 조사연도별 건수는 0건', (select count(*) from svc.pipeline_year_count), 0);
   select t.eq('누리대 취업지원: 졸업자와 4학년', (select count(*) from svc.student), 1440+500), t.eq('누리대에서 가온대 학생', (select count(*) from svc.student where university_id=1), 0) \g /dev/null

@@ -150,8 +150,8 @@ test('게시 상태에 대학마다 보이는 기준일과 실패한 원천이 �
 test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학 관리자는 소속 대학만 본다', async ({ page, as }) => {
   const menu = page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link')
   await as(GAON, '/operations')
-  await expect(menu).toHaveText(['통합 대시보드', '데이터 운영', '시스템 관리'])
-  await expect(menu.nth(1)).toHaveAttribute('aria-current', 'page')
+  await expect(menu).toHaveText(['통합 대시보드', '산학협력 성과', '데이터 운영', '시스템 관리'])
+  await expect(menu.nth(2)).toHaveAttribute('aria-current', 'page')
   expect(await page.content()).not.toContain('누리대학교')
   await as(OPERATOR, '/dashboard')
   await expect(page).toHaveURL('/operations')
@@ -160,7 +160,7 @@ test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학
     await as({ ...GAON, subject }, '/operations')
     await expect(page.locator('.empty')).toHaveText('이 화면은 대학 관리자와 데이터 운영자만 볼 수 있습니다.')
     await expect(page.locator('table')).toHaveCount(0)
-    await expect(menu).toHaveText(['통합 대시보드', '학생 관리'])
+    await expect(menu).toHaveText(['통합 대시보드', ...(subject === 'PROJECT_STAFF' ? ['산학협력 성과'] : []), '학생 관리'])
   }
   await as(PLATFORM, '/dashboard')
   await expect(page).toHaveURL('/admin/universities')

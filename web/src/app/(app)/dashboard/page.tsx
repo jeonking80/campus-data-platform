@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { DepartmentRates, MetricTable, Tile } from '@/components/metric'
+import { Rates, MetricTable, Tile } from '@/components/metric'
 import { ReleaseStatus } from '@/components/release-status'
 import { asCurrentUser } from '@/lib/current'
 import { metrics, release } from '@/lib/dashboard'
@@ -67,7 +67,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
               <section aria-labelledby="by-department">
                 <h2 id="by-department">학과별 취업률</h2>
-                <DepartmentRates code="EMP_RATE" departments={data.departments(['EMP_RATE'], year)} rowOf={(d) => data.row('EMP_RATE', year, d)} />
+                <Rates code="EMP_RATE" departments={data.departments(['EMP_RATE'], year)} rowOf={(d) => data.row('EMP_RATE', year, d)} />
               </section>
               <section aria-labelledby="learning">
                 <h2 id="learning">학과별 교육 이수 현황</h2>

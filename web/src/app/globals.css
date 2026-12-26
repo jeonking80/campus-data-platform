@@ -51,7 +51,7 @@ main.wrap { padding-block: 32px 48px; display: grid; grid-template-columns: minm
 
 .top { background: var(--surface); border-bottom: 1px solid var(--line); }
 .top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; padding-block: 10px; }
-.top nav { display: flex; gap: 20px; }
+.top nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .top nav a { display: block; padding: 8px 0; color: var(--ink); text-decoration: none; }
 .top nav a[aria-current] { font-weight: 700; box-shadow: inset 0 -2px var(--bar); }
 .account { display: flex; align-items: center; gap: 12px; margin-left: auto; font-size: 0.875rem; color: var(--muted); }
@@ -66,6 +66,11 @@ main.wrap { padding-block: 32px 48px; display: grid; grid-template-columns: minm
 .help { margin-block: 10px; max-width: 80ch; font-size: 0.875rem; color: var(--muted); }
 .scope { margin-left: 4px; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
 .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: 0.75rem; font-weight: 500; vertical-align: middle; background: var(--tag); border-radius: 4px; }
+/* 상태는 색만으로 알리지 않는다. 글자가 늘 있다 */
+.level { display: inline-block; padding: 1px 8px; font-size: 0.8125rem; font-weight: 500; background: var(--tag); border: 1px solid transparent; border-radius: 4px; }
+.level.risk { font-weight: 700; background: var(--alert); border-color: var(--alert-line); }
+.counts { margin-bottom: 0.75rem; }
+.counts dd { font-size: 1.25rem; font-weight: 700; }
 .absent { color: var(--muted); }
 .bad { color: var(--bad); }
 
@@ -75,6 +80,8 @@ main.wrap { padding-block: 32px 48px; display: grid; grid-template-columns: minm
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .tile { padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.tile h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.tile .tag { margin-left: 0; }
 .tile .value { font-size: 2rem; font-weight: 700; line-height: 1.35; }
 .tile .value.absent { font-size: 1.5rem; font-weight: 500; line-height: 1.8; }
 .tile .sub { font-size: 0.875rem; color: var(--muted); }

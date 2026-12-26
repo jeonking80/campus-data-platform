@@ -18,7 +18,7 @@ ROLES = list(COLUMNS.values())
 RESOURCES = {
     "학생, 개인정보, 취업, 실습, 비교과": ("student", "student_scope", "student_pii", "employment", "internship", "program_participation"),
     "교과목 이수": ("grade_record",), "성적 원점수": ("grade_score",), "LMS 이수": ("lms_enrollment",),
-    "지표": ("metric_value", "metric_progress"), "실행 이력, 격리 사유": ("pipeline_run", "pipeline_year_count", "quarantine_item"),
+    "지표": ("metric_value", "metric_progress"), "실행 이력": ("pipeline_run",), "취업 등록의 연도별 건수, 격리 사유": ("pipeline_year_count", "quarantine_item"),
     "열람 기록": ("access_log",), "변경 이력": ("change_log",), "사용자 관리": ("user_account",), "대학 등록, SSO 설정": ("sso_config",), "대학 이름": ("university",),
     "학과, 기업": ("department", "company"), "교수 정보": ("professor",), "지도교수 배정": ("advisor_assignment",), "게시 정보 (기준일, 실패한 원천)": ("release", "published_university"), "로그인 세션": ("login_session",),
 }

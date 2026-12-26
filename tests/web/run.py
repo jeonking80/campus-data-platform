@@ -26,10 +26,21 @@ def fill(gaon):
             p = gaon.graduate("EMP_HEALTH_INS" if i < employed else None, gaon.home if i % 3 else "KR-11", date(year, 1, 5), "020", date(year, 2, 20))
             gaon.course(p, date(year, 4, 1), "COMPLETED" if i % 4 else "IN_PROGRESS", 100 if i % 4 else 50)
             gaon.program(p, year, "COMPLETED" if i % 6 else "ABSENT")
+            if i % 3 == 0:                          # 졸업하기 전의 실습. 참여 여부로 나눈 취업률이 생긴다
+                gaon.intern(p, date(year - 1, 7, 1), days=(28, 56, 84)[i % 9 // 3], status="COMPLETED" if i % 2 else "DROPPED")
     for _ in range(20):
         gaon.graduate(dept="030")
         gaon.graduate(dept="040", foreign=True)
         gaon.course(gaon.student("060"))
+    for p in [r["student_key"] for r in gaon.rows["student"]][-8:]:        # 수료율을 목표보다 낮춘다
+        gaon.intern(p, status="DROPPED")
+    # 목표. 기준연도보다 늘어남, 기준값 0, 목표값 0, 산식 버전이 다름, 기준연도보다 줄어듦, 실적을 계산할 수 없음
+    gaon.target("INTERN_COMPLETION_RATE", 95, base=40)
+    gaon.target("COMPANY_COUNT", 1, base=0)
+    gaon.target("INTERN_STUDENTS", 0)
+    gaon.target("WEIGHTED_EMP_RATE", 60, version=2, base=30)
+    gaon.target("LOCAL_SETTLE_RATE", 90, base=99)
+    gaon.target("INTERN_STUDENT_RATE", 20, year=2025)
     for p in [r["student_key"] for r in gaon.rows["student"]][:10]:       # 취업 지표가 없는 연도
         gaon.program(p, 2024)
 
@@ -85,6 +96,11 @@ ADJUST = """
       from svc.metric_value join svc.published_university using (release_id, university_id) where university_id = 2;
     insert into svc.metric_value (release_id, university_id, metric_code, formula_version, ref_year, status, period_state)
       select release_id, 2, 'EMP_RATE', 2, 2025, 'SUPPRESSED', 'FINAL' from svc.published_university where university_id = 2;
+    -- 누리대: 달성률이 경계에 있는 목표와, 실적을 숨긴 지표의 목표. 앞의 버전에는 다른 목표를 둔다
+    update svc.metric_value m set target_state = 'SET', target_value = case formula_version when 2 then m.value * 100 / g.pct else 1 end
+      from (values ('COMPANY_COUNT', 79.9), ('INTERN_COMPLETION_RATE', 80.0), ('LOCAL_SETTLE_RATE', 99.9), ('LOCAL_EMP_RATE', 100.0), ('PROGRAM_COMPLETION_RATE', 79.95)) g(code, pct), svc.published_university p
+      where p.university_id = 2 and m.release_id = p.release_id and m.metric_code = g.code and m.ref_year = 2026 and m.department_key = '*' and m.segment = '*';
+    update svc.metric_value set target_state = 'SET', target_value = 70, base_year = 2023, base_value = 60 where university_id = 2 and metric_code = 'EMP_RATE' and ref_year = 2025 and formula_version = 2;
     update svc.release set industry_received_at = null where university_id = 2;
 """
 

@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { ROLES } from '@/lib/roles'
-import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, sql, STUDENT, table, test } from './help'
+import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, PROJECT, sql, STUDENT, table, test } from './help'
 
 const SELF = 'http://localhost:3101'
-const PROJECT = { ...GAON, subject: 'PROJECT_STAFF' }
 const VIEWERS = { PROFESSOR, CAREER_STAFF: CAREER, PROJECT_STAFF: PROJECT }
 const ACCOUNTS = { STUDENT, ...VIEWERS, UNIV_ADMIN: GAON, PLATFORM_ADMIN: PLATFORM, DATA_OPERATOR: OPERATOR }
 const NAMES = Object.entries(ROLES).map(([code, name]) => [code, name.replace(' 담당자', '')] as const)
@@ -66,6 +65,7 @@ const SSO = '307 /login?error=sso'
 const CLOSED = '200 이 화면은 대학 관리자와 플랫폼 관리자만'
 const admin = (university: string, platform: string) => [LOGIN, ...Array(4).fill(CLOSED), university, platform, CLOSED]
 const NONE = '404 없는 주소입니다'
+const INDUSTRY = '200 이 화면은 사업단 담당자와 대학 관리자만'
 /** 주소마다 로그인하지 않은 사람, 학생, 교수, 취업지원, 사업단, 대학 관리자, 플랫폼 관리자, 데이터 운영자가 받는 답 */
 const ROUTES: Record<string, string[]> = {
   '/': Array(8).fill('307 /dashboard'),
@@ -73,6 +73,8 @@ const ROUTES: Record<string, string[]> = {
   '/login/sso': Array(8).fill(SSO),
   '/login/callback': Array(8).fill(SSO),
   '/dashboard': [LOGIN, '307 /students', '200 취업률', '200 취업률', '200 취업률', '200 취업률', '307 /admin', '307 /operations'],
+  '/industry': [LOGIN, ...Array(3).fill(INDUSTRY), '200 목표 대비 실적', '200 목표 대비 실적', INDUSTRY, INDUSTRY],
+  '/industry/[metric]': [LOGIN, ...Array(3).fill(NONE), '200 이 값을 만든 원천', '200 이 값을 만든 원천', NONE, NONE],
   '/operations': [LOGIN, ...Array(4).fill('200 이 화면은 대학 관리자와 데이터 운영자만'), '200 격리 사유', '200 이 화면은 대학 관리자와 데이터 운영자만', '200 격리 사유'],
   '/students': [LOGIN, '307 /students/KEY', ...Array(3).fill('200 엑셀로 내려받기'), ...Array(3).fill('200 이 화면은 교수, 취업지원 담당자, 사업단 담당자만')],
   '/students/[key]': [LOGIN, ...Array(4).fill('200 열람 기록에 남습니다'), ...Array(3).fill('404 없는 주소입니다')],
@@ -98,7 +100,7 @@ test('ROL-03 모든 주소가 역할마다 정한 답을 하고, 볼 수 없는 
   for (const [i, [role, account]] of [['없음', null] as const, ...Object.entries(ACCOUNTS)].entries()) {
     const visible = new Set(role in SCOPE ? (await students(role as Viewer)).map((s) => s.no) : [])
     for (const [route, answers] of Object.entries(ROUTES)) {
-      const path = route.replace('[key]', key).replace('[id]', id)
+      const path = route.replace('[key]', key).replace('[id]', id).replace('[metric]', 'COMPANY_COUNT')
       const answer = route === '/students/download' ? await download(request, account, { status: 'GRADUATED' }) : await as(request, account, path)
       const [status, ...words] = (answers[i] as string).replace('KEY', key).split(' ')
       const text = await answer.text()

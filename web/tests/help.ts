@@ -8,6 +8,7 @@ export const GAON = { issuer: 'demo:GAON', subject: 'UNIV_ADMIN' }
 export const OPERATOR = { issuer: 'demo:PLATFORM', subject: 'DATA_OPERATOR' }
 export const PROFESSOR = { issuer: 'demo:GAON', subject: 'PROFESSOR' }
 export const CAREER = { issuer: 'demo:GAON', subject: 'CAREER_STAFF' }
+export const PROJECT = { issuer: 'demo:GAON', subject: 'PROJECT_STAFF' }
 export const STUDENT = { issuer: 'demo:GAON', subject: 'STUDENT' }
 export const PLATFORM = { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }
 /** 체험 계정이 아닌 관리자. 게시 전 대학교(8번)와 플랫폼 */

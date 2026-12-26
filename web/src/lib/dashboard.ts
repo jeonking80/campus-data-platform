@@ -39,13 +39,15 @@ export async function release(db: PoolClient): Promise<Release | null> {
   }
 }
 
-/** 지금 보이는 게시의 지표. 산식 버전이 여럿이면 가장 새 버전만. 참여 여부로 나눈 값은 산학협력 화면에서 쓴다 */
+/** 지금 보이는 게시의 지표만. 산식 버전이 여럿이면 가장 새 버전만 */
+export const CURRENT = `from svc.metric_progress m join svc.published_university p using (release_id, university_id)
+     where formula_version = (select max(formula_version) from svc.metric_value where release_id = p.release_id)`
+
+/** 대시보드의 지표. 참여 여부로 나눈 값은 산학협력 화면에서 쓴다 */
 export async function metrics(db: PoolClient): Promise<Metrics> {
   const { rows } = await db.query<Row>(
     `select metric_code, formula_version, ref_year, department_key, department_name, status, numerator, denominator, value, period_state, yoy_status, yoy_diff
-     from svc.metric_progress m join svc.published_university p using (release_id, university_id)
-     where segment = '*' and formula_version = (select max(formula_version) from svc.metric_value where release_id = p.release_id)
-     order by department_key`,
+     ${CURRENT} and segment = '*' order by department_key`,
   )
   return new Metrics(rows)
 }

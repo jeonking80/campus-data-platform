@@ -26,6 +26,9 @@ async function read(page: Page) {
   for (let path = next.shift(); path; path = next.shift()) {
     // 학생은 아래에서 몇 명만 본다. 관리 화면은 로컬에만 SSO 계정과 그 이력이 있어 아래에서 따로 본다
     if (seen.has(path) || path.startsWith('/students') || path.startsWith('/admin')) continue
+    // 지표의 근거는 지표마다 한 번만 연다. 연도별 값은 그 화면의 표에 모두 있다
+    const metric = /^\/industry\/\w+/.exec(path)?.[0]
+    if (metric && [...seen.keys()].some((p) => p.startsWith(`${metric}?`))) continue
     await open(page, new URL(path, page.url()).href)
     await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
     seen.set(path, await page.locator('body').innerText())
@@ -46,6 +49,7 @@ for (const name of ACCOUNTS.filter((a) => a !== '플랫폼 플랫폼 관리자')
     expect(shown).toEqual(want)
     const text = Object.values(shown).join()
     expect(text).toContain('가상 데이터')
+    if (/관리자|사업단/.test(name)) expect(Object.keys(shown).filter((p) => p.startsWith('/industry/')).length).toBeGreaterThanOrEqual(12)
     expect(PLACES.filter((p) => text.includes(p))).toEqual(name.startsWith('플랫폼') ? PLACES : [name.split(' ')[0]])
     console.log(`${name}: 화면 ${Object.keys(shown).length}개`)
   })

@@ -1,14 +1,18 @@
+import Link from 'next/link'
 import { change, METRICS, type MetricCode, parts, type Row, show } from '@/lib/metrics'
 
-/** 지표 하나의 값, 전년 비교, 분자와 분모 */
-export function Tile({ code, row }: { code: MetricCode; row: Row | undefined }) {
+/** 지표 하나의 값, 전년 비교, 분자와 분모. href: 근거를 따라가는 화면 */
+export function Tile({ code, row, href }: { code: MetricCode; row: Row | undefined; href?: string }) {
   const shown = show(code, row)
   const yoy = change(code, row)
   const counts = parts(code, row)
   const id = `metric-${code}`
   return (
     <article className="tile" aria-labelledby={id}>
-      <h3 id={id}>{METRICS[code].name}</h3>
+      <h3 id={id}>
+        {href ? <Link href={href}>{METRICS[code].name}</Link> : METRICS[code].name}
+        <Max code={code} />
+      </h3>
       <p className={shown.kind === 'OK' ? 'value' : 'value absent'}>{shown.text}</p>
       {yoy && <p className="sub">{yoy}</p>}
       {counts && <p className="sub">{counts}</p>}
@@ -16,10 +20,16 @@ export function Tile({ code, row }: { code: MetricCode; row: Row | undefined }) 
   )
 }
 
+/** 100%가 끝이 아닌 지표에만 붙는 설명 */
+export function Max({ code }: { code: MetricCode }) {
+  const metric = METRICS[code]
+  return 'max' in metric && <span className="tag">{metric.max}</span>
+}
+
 type Department = { key: string; name: string }
 
-/** 학과별 비율. 막대와 값, 인원을 한 줄에 둔 표. 큰 값부터, 값이 없는 학과는 뒤에 */
-export function DepartmentRates({ code, departments, rowOf }: { code: MetricCode; departments: Department[]; rowOf: (department?: string) => Row | undefined }) {
+/** 학과나 집단별 비율. 막대와 값, 인원을 한 줄에 둔 표. 큰 값부터, 값이 없는 것은 뒤에 */
+export function Rates({ code, departments, rowOf, head = '학과' }: { head?: string; code: MetricCode; departments: Department[]; rowOf: (department?: string) => Row | undefined }) {
   if (!departments.length) return <p className="empty">데이터 없음</p>
   const whole = rowOf()
   const line = whole?.status === 'OK' ? Number(whole.value) : null
@@ -27,11 +37,11 @@ export function DepartmentRates({ code, departments, rowOf }: { code: MetricCode
   const sorted = departments.toSorted((a, b) => amount(b.key) - amount(a.key))
   const [top, bottom] = METRICS[code].unit === '%' && 'parts' in METRICS[code] ? METRICS[code].parts : ['', '']
   return (
-    <div className="scroll" tabIndex={0} role="region" aria-label={`학과별 ${METRICS[code].name} 표`}>
+    <div className="scroll" tabIndex={0} role="region" aria-label={`${head}별 ${METRICS[code].name} 표`}>
       <table className="rates">
         <thead>
           <tr>
-            <th scope="col">학과</th>
+            <th scope="col">{head}</th>
             <th scope="col">
               {METRICS[code].name}
               {line !== null && <span className="key">대학 전체 {show(code, whole).text}</span>}

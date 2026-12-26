@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { asUser } from '@/lib/db'
 import { CLOSED } from '../playwright.config'
 import { hash } from '@/lib/session'
-import { CAREER, cookie, expect, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, REAL_ADMIN, REAL_PLATFORM, sql, STUDENT, test } from './help'
+import { CAREER, cookie, expect, GAON, login, NURI, OPERATOR, PLATFORM, PROFESSOR, PROJECT, REAL_ADMIN, REAL_PLATFORM, sql, STUDENT, test } from './help'
 
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
@@ -148,6 +148,7 @@ test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다
 })
 
 const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', CAREER], ['/students', CAREER], ['/students', PROFESSOR], ['/students', STUDENT], ['/students', GAON], ['/students', { ...GAON, issuer: 'demo:EMPTY' }], ['/dashboard', PROFESSOR],
+  ['/industry', PROJECT], ['/industry', NURI], ['/industry?year=2024', GAON], ['/industry', CAREER], ['/industry/WEIGHTED_EMP_RATE', GAON], ['/industry/INTERN_COMPLETION_RATE', PROJECT],
   ['/admin/universities', PLATFORM], ['/admin/universities', REAL_PLATFORM], ['/admin/sso', REAL_PLATFORM], ['/admin/accounts', REAL_PLATFORM], ['/admin/changes', REAL_PLATFORM], ['/admin/accounts', GAON], ['/admin/accounts', REAL_ADMIN], ['/admin/accounts/ID', REAL_ADMIN], ['/admin/access', GAON], ['/admin/access?student=x', GAON], ['/admin/changes', GAON], ['/admin', CAREER]] as const
 for (const [path, user] of PAGES)
   for (const colorScheme of ['light', 'dark'] as const)

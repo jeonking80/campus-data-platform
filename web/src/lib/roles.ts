@@ -11,6 +11,7 @@ export const ROLES = {
 export type Role = keyof typeof ROLES
 
 export const DASHBOARD = { href: '/dashboard', name: '통합 대시보드' }
+export const INDUSTRY = { href: '/industry', name: '산학협력 성과' }
 export const OPERATIONS = { href: '/operations', name: '데이터 운영' }
 export const STUDENTS = { href: '/students', name: '학생 관리' }
 export const MINE = { href: '/students', name: '내 정보' }
@@ -24,7 +25,9 @@ export function screens(role: Role): Screen[] {
     case 'STUDENT':
       return [MINE]
     case 'UNIV_ADMIN':
-      return [DASHBOARD, OPERATIONS, ADMIN]
+      return [DASHBOARD, INDUSTRY, OPERATIONS, ADMIN]
+    case 'PROJECT_STAFF':
+      return [DASHBOARD, INDUSTRY, STUDENTS]
     case 'DATA_OPERATOR':
       return [OPERATIONS]
     case 'PLATFORM_ADMIN':

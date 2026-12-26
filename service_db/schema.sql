@@ -328,8 +328,9 @@ create policy app_read on svc.release for select to app_user using (
   university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'DATA_OPERATOR');
 create policy app_read on svc.published_university for select to app_user using (
   university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'DATA_OPERATOR');
+-- 사업단 담당자는 지표를 만든 실행의 건수까지 따라간다. 격리 사유와 취업 등록의 연도별 건수는 보지 않는다
 create policy app_read on svc.pipeline_run for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
-  or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
+  or ((select svc.ctx_role()) in ('UNIV_ADMIN','PROJECT_STAFF') and university_id = (select svc.ctx_university())));
 create policy app_read on svc.pipeline_year_count for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
   or ((select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university())));
 create policy app_read on svc.quarantine_item for select to app_user using ((select svc.ctx_role()) = 'DATA_OPERATOR'
@@ -431,7 +432,7 @@ create trigger log_change after insert or update or delete on svc.sso_config for
 create trigger log_change after insert or update or delete on svc.user_account for each row execute function svc.log_change('user_id');
 
 -- 공개 데모는 누구나 내려받을 수 있다. 무료 DB의 용량과 전송량을 지키려고, 체험 계정만 내려받기를 한 시간에 5만 명분으로 제한하고 기록은 최근 것만 남긴다.
--- 최근인지는 번호로 본다. 번호의 범위를 정해 두고 읽으므로 기록이 아무리 많아도 느려지지 않는다.
+-- 한도는 최근 한 시간의 기록을 시각으로 센다. 지울 때만 번호를 함께 보아 최근 10만 번은 남긴다.
 create function svc.limit_demo_log() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare last_id bigint; keep constant int := 100000; per_hour constant int := 50000;
