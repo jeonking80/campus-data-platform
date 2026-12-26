@@ -4,7 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Employment;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** 취업 정보의 조회, 등록, 수정. 언제나 로그인한 담당자의 대학 안에서만 찾는다 */
 class EmploymentController
@@ -28,19 +31,34 @@ class EmploymentController
     public function store(Request $request)
     {
         $key = $request->validate(['student_no' => 'required|string|max:12', 'survey_year' => 'required|integer|between:2000,2100']);
-        $request->user()->employments()->create($key + $this->details($request));
+        $details = $this->details($request);
+        // 같은 학생의 같은 조사연도가 이미 있는지는 DB의 유일 조건이 판단한다. 있으면 저장하지 않고 그 행을 받는다
+        $saved = $request->user()->employments()->createOrFirst($key, $details);
+        if (! $saved->wasRecentlyCreated && $saved->only(array_keys($details)) !== $details) {
+            throw ValidationException::withMessages(['student_no' => '이 학생의 같은 조사연도 정보가 이미 있어 저장하지 않았습니다. 목록에서 찾아 수정하세요.']);
+        }
 
         return redirect()->route('employments.index')->with('message', '저장했습니다.');
     }
 
     public function edit(Request $request, int $id)
     {
-        return view('employments.form', ['employment' => $request->user()->employments()->findOrFail($id)]);
+        return view('employments.form', [
+            'employment' => $request->user()->employments()->findOrFail($id),
+            'corrected' => DB::table('employment_histories')->where('employment_id', $id)->where('reason', 'CORRECTED')->orderByDesc('id')->get(),
+        ]);
     }
 
     public function update(Request $request, int $id)
     {
-        $request->user()->employments()->findOrFail($id)->update($this->details($request));
+        $details = $this->details($request);
+        DB::transaction(function () use ($request, $id, $details) {
+            $employment = $request->user()->employments()->lockForUpdate()->findOrFail($id)->fill($details);
+            if ($employment->isDirty()) {
+                DB::table('employment_histories')->insert(['employment_id' => $id, 'reason' => 'CORRECTED'] + Arr::except($employment->getRawOriginal(), 'id'));
+                $employment->save();
+            }
+        });
 
         return redirect()->route('employments.index')->with('message', '저장했습니다.');
     }

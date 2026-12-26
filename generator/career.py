@@ -1,4 +1,4 @@
-"""가상의 기존 취업관리 시스템(career 폴더, Laravel)의 DB를 만들고 데이터를 넣는다. 실행: uv run python -m generator.career --set CLEAN"""
+"""가상의 기존 취업관리 시스템(career 폴더, Laravel)의 DB를 만들고 데이터를 넣는다. 실행: uv run python -m generator.career"""
 import argparse
 import subprocess
 from pathlib import Path
@@ -30,12 +30,11 @@ def create_databases(env):
 def main():
     parser = argparse.ArgumentParser(prog="python -m generator.career", description="취업관리 시스템의 DB를 만들고 취업 정보를 채운다. 있던 취업 정보는 지워진다.")
     parser.add_argument("--data", type=Path, default=Path("data"))
-    parser.add_argument("--set", default="CLEAN", choices=("CLEAN", "S1"))
     args = parser.parse_args()
     create_databases(settings.load_env())
     artisan("migrate", "--force")
     for univ in UNIVERSITIES:
-        artisan("career:load", univ, str((args.data / args.set / univ / "employment" / "employment.csv").resolve()))
+        artisan("career:load", univ, str((args.data / "CLEAN" / univ / "employment" / "employment.csv").resolve()))
 
 
 if __name__ == "__main__":

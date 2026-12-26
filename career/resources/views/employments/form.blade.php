@@ -25,4 +25,21 @@
     <button>저장</button>
     <a href="{{ route('employments.index') }}">목록</a>
   </form>
+  @if ($employment->exists && $corrected->isNotEmpty())
+    <h3>고치기 전의 값</h3>
+    <table>
+      <thead><tr><th>고친 시각</th><th>취업 구분</th><th>사업장명</th><th>근무 지역</th><th>취업일</th></tr></thead>
+      <tbody>
+        @foreach ($corrected as $old)
+          <tr>
+            <td>{{ Illuminate\Support\Carbon::parse($old->moved_at)->format('Y-m-d H:i') }}</td>
+            <td>{{ $employment->outcomes()[$old->outcome_code] ?? $old->outcome_code }}</td>
+            <td>{{ $old->company_name }}</td>
+            <td>{{ $old->work_sido }}</td>
+            <td>{{ $old->employed_on }}</td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  @endif
 @endsection

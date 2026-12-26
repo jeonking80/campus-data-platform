@@ -15,6 +15,13 @@ class DuplicateTest extends TestCase
         $this->assertCount(1, $this->saved());
     }
 
+    public function test_이미_있는_학생을_다른_값으로_등록하면_알려주고_바꾸지_않는다(): void
+    {
+        $this->actingAs($this->staff())->post('/employments', self::INPUT);
+        $this->post('/employments', ['company_name' => '가상산업0002'] + self::INPUT)->assertSessionHasErrors('student_no');
+        $this->assertSame(['가상산업0001'], array_column($this->saved(), 'company_name'));
+    }
+
     public function test_PHP_03_동시에_들어온_등록_두_개_중_한_건만_저장한다(): void
     {
         $staff = $this->staff();

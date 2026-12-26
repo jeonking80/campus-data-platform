@@ -9,7 +9,7 @@ class LoadEmployments extends Command
 {
     protected $signature = 'career:load {university} {file}';
 
-    protected $description = '대학의 취업 정보를 지우고 생성기가 만든 파일의 것으로 채운다. 행 번호는 새로 매긴다';
+    protected $description = '대학의 취업 정보와 이력을 지우고 생성기가 만든 파일의 것으로 채운다. 행 번호는 새로 매긴다';
 
     public function handle(): int
     {
@@ -24,6 +24,7 @@ class LoadEmployments extends Command
         $read = fn () => ($line = fgetcsv($file, escape: '')) ? array_map(fn ($v) => $v === '' ? null : mb_convert_encoding($v, 'UTF-8', $encoding), $line) : null;
         $head = $read();
         $count = DB::transaction(function () use ($university, $head, $read) {
+            DB::table('employment_histories')->where('university_code', $university)->delete();
             DB::table('employments')->where('university_code', $university)->delete();
             for ($rows = [], $count = 0; $line = $read(); $count++) {
                 $row = array_combine($head, $line);
