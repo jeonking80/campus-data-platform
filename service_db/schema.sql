@@ -438,15 +438,17 @@ declare last_id bigint; keep constant int := 100000; per_hour constant int := 50
 begin
   if not exists (select 1 from svc.user_account u where u.user_id = svc.ctx_user() and u.issuer like 'demo:%') then return null; end if;
   select max(a.log_id) into last_id from added a;
+  if last_id is null then return null; end if;
+  -- 거절된 기록은 되돌아가도 log_id는 되돌아가지 않는다. 그래서 한도는 시각으로만 센다
   if exists (select 1 from added a where a.resource = 'STUDENT_DOWNLOAD') and per_hour < (
     select count(*) from svc.access_log l join svc.user_account u using (user_id)
-    where l.log_id > last_id - keep and l.resource = 'STUDENT_DOWNLOAD' and l.accessed_at > now() - interval '1 hour' and u.issuer like 'demo:%') then
+    where l.accessed_at > now() - interval '1 hour' and l.resource = 'STUDENT_DOWNLOAD' and u.issuer like 'demo:%') then
     raise exception '체험 계정의 내려받기 한도를 넘었습니다' using errcode = 'DL001';
   end if;
   begin
     delete from svc.access_log l where l.log_id in (
       select o.log_id from svc.access_log o join svc.user_account u using (user_id)
-      where o.log_id > last_id - 2 * keep and o.log_id <= last_id - keep and u.issuer like 'demo:%' for update of o skip locked);
+      where o.log_id <= last_id - keep and o.accessed_at <= now() - interval '1 hour' and u.issuer like 'demo:%' for update of o skip locked);
   exception when serialization_failure then null;      -- 다른 요청이 먼저 지웠다. 남은 것은 다음 기록 때 지운다
   end;
   return null;

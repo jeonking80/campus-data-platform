@@ -42,10 +42,11 @@ def accounts(univs):
 
 # 담당 학생이 가장 많은 교수와, 그 교수의 학생 가운데 볼 내역이 가장 많은 학생
 PICK = """
-    with now as (select a.professor_key, a.student_key from svc.advisor_assignment a join svc.published_state p on p.active_slot = a.slot where a.university_id = %s and a.ended_on is null),
+    with now as (select a.slot, a.university_id, a.professor_key, a.student_key from svc.advisor_assignment a join svc.published_state p on p.active_slot = a.slot where a.university_id = %s and a.ended_on is null),
     chosen as (select professor_key from now group by 1 order by count(*) desc, 1 limit 1)
     select professor_key, student_key from now join chosen using (professor_key)
-    order by (select count(*) from svc.lms_enrollment l where l.student_key = now.student_key) + (select count(*) from svc.internship i where i.student_key = now.student_key) desc, student_key limit 1"""
+    order by (select count(*) from svc.lms_enrollment l where (l.slot, l.university_id, l.student_key) = (now.slot, now.university_id, now.student_key))
+        + (select count(*) from svc.internship i where (i.slot, i.university_id, i.student_key) = (now.slot, now.university_id, now.student_key)) desc, student_key limit 1"""
 
 
 def person_accounts(univ, issuer, professor, student):

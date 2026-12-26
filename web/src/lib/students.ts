@@ -63,11 +63,19 @@ export async function departments(db: PoolClient): Promise<{ key: string; name: 
   return (await db.query('select department_key as key, name from svc.department order by name collate "C"')).rows
 }
 
-/** 누구의 정보를 보거나 내려받았는지 남긴다 */
-export async function record(db: PoolClient, resource: 'STUDENT_DETAIL' | 'STUDENT_DOWNLOAD', keys: string[]) {
+/** 누구의 정보를 보았는지 남긴다 */
+async function recordDetail(db: PoolClient, key: string) {
   await db.query(
-    `insert into svc.access_log (university_id, user_id, role, student_key, resource) select svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), k, $1 from unnest($2::uuid[]) k`,
-    [resource, keys],
+    `insert into svc.access_log (university_id, user_id, role, student_key, resource) select svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), $1::uuid, 'STUDENT_DETAIL'`,
+    [key],
+  )
+}
+
+/** 내려받을 학생을 모두 남긴다. 한 트랜잭션은 같은 시점의 것을 보므로 뒤이어 읽는 목록과 같은 학생이다 */
+export async function recordDownload(db: PoolClient, filter: Filter) {
+  await db.query(
+    `insert into svc.access_log (university_id, user_id, role, student_key, resource) select svc.ctx_university(), svc.ctx_user(), svc.ctx_role(), student_key, 'STUDENT_DOWNLOAD' ${MATCHED}`,
+    values(filter),
   )
 }
 
@@ -84,7 +92,7 @@ export async function detail(db: PoolClient, role: Role, key: string) {
      from svc.student s join svc.department d using (slot, university_id, department_key) left join svc.student_pii p using (slot, university_id, student_key) where s.student_key = $1`,
   )) as Student[]
   if (!student) return null
-  await record(db, 'STUDENT_DETAIL', [key])
+  await recordDetail(db, key)
   return {
     student,
     employment: (await rows('select survey_year, outcome_code, company_name, work_sido_code, employed_on from svc.employment where student_key = $1'))[0],

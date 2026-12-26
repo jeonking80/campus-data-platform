@@ -333,21 +333,26 @@ begin; reset role;
   select t.ctx(1,900,'CAREER_STAFF'), t.look(900,'STUDENT_DOWNLOAD',49999), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
   select t.fails('한 시간에 5만 명분을 넘는 내려받기 거부', $q$select t.look(900,'STUDENT_DOWNLOAD',1)$q$, 'DL001');
   select t.look(900,'STUDENT_DETAIL',1) \g /dev/null
-  reset role; select t.ctx(1,null,null), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null   -- 이미 한도를 넘긴 상태
+  -- 이미 한도를 넘긴 상태
+  reset role; select t.ctx(1,null,null), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
   set local role app_user;
   select t.ctx(1,3,'CAREER_STAFF'), t.look(3,'STUDENT_DOWNLOAD',3) \g /dev/null
   reset role;
   select t.eq('한도를 넘어도 상세는 열리고, 체험이 아닌 계정은 제한 없음', (select count(*) from svc.access_log where resource='STUDENT_DETAIL' and user_id=900) * 10 + (select count(*) from svc.access_log where resource='STUDENT_DOWNLOAD' and user_id=3), 13);
-  update svc.access_log set accessed_at = now() - interval '61 minutes' where user_id = 900;
+  -- 거절된 내려받기의 기록은 되돌아가도 번호는 되돌아가지 않는다
+  select setval(pg_get_serial_sequence('svc.access_log','log_id'), (select max(log_id) from svc.access_log) + 250000) \g /dev/null
   set local role app_user;
-  select t.ctx(1,900,'CAREER_STAFF'), t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
-  reset role;
-  select t.eq('한 시간이 지나면 다시 받을 수 있음', (select count(*) from svc.access_log where user_id=900), 50003);
-  select setval(pg_get_serial_sequence('svc.access_log','log_id'), (select max(log_id) from svc.access_log) + 100000 - 1) \g /dev/null
-  set local role app_user;
+  select t.ctx(1,900,'CAREER_STAFF') \g /dev/null
+  select t.fails('거절이 쌓여 번호가 커져도 계속 거부', $q$select t.look(900,'STUDENT_DOWNLOAD',1)$q$, 'DL001');
   select t.look(900,'STUDENT_DETAIL',1) \g /dev/null
   reset role;
-  select t.eq('체험 계정의 기록은 최근 10만 번 안의 것만 남음', (select count(*) from svc.access_log where user_id=900), 1);
+  select t.eq('번호가 커져도 최근 한 시간의 기록은 지우지 않음', (select count(*) from svc.access_log where user_id=900 and resource='STUDENT_DOWNLOAD'), 50001);
+  update svc.access_log set accessed_at = now() - interval '61 minutes' where user_id = 900;
+  set local role app_user;
+  select t.look(900,'STUDENT_DOWNLOAD',1) \g /dev/null
+  reset role;
+  select t.eq('한 시간이 지나면 다시 받을 수 있음', (select count(*) from svc.access_log where user_id=900 and resource='STUDENT_DOWNLOAD' and accessed_at = now()), 1);
+  select t.eq('체험 계정의 지난 기록은 최근 10만 번 안의 것만 남음', (select count(*) from svc.access_log where user_id=900), 2);
   select t.eq('체험이 아닌 계정의 기록은 지우지 않음', (select count(*) from svc.access_log where user_id=3 and resource in ('REAL','STUDENT_DOWNLOAD')), 4);
 rollback;
 

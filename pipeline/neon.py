@@ -105,23 +105,25 @@ def prepare(neon, password, univs, reset=False, demo=False):
 def upload(local, neon, univs):
     """로컬의 서비스 DB와 똑같게 만든다. 학생 상세는 바뀌었을 때만 쉬는 슬롯에 넣고 전환한다. 몇 번을 다시 실행해도 결과가 같다. local: 로컬 publisher의 접속 정보. 결과: {대학: (보이는 기준일, 새로 올린 게시 수)}"""
     # 무엇을 보낼지 줄이는 데만 쓴다. 보내는 사이에 바뀔 수 있으므로 올려도 되는지는 잠금을 얻은 뒤에 확인한다
-    active, found = _remote(neon, univs)
+    (active, switched), found = _remote(neon, univs)
     remote, target = dict(zip([u.id for u in univs], found)), "b" if active == "a" else "a"
-    work, results = ["set local time zone 'UTC'", ALONE, "set local role publisher"], {}
+    results = {}
     with psycopg.connect(**local) as con:
         # 모든 표를 같은 시점의 것으로 읽는다. 도중에 로컬에서 다시 게시해도 섞이지 않는다
         con.execute("set transaction isolation level repeatable read read only")
         con.execute("set local time zone 'UTC'")
         everyone = [_Local(con, univ) for univ in univs]
         detail = any(here.students for here in everyone) and any(here.details() != remote[here.id]["details"] for here in everyone)
+        # 잠금을 얻은 뒤, 처음에 본 Neon이 그대로이고 더 새로운 결과가 없는지 확인한다
+        guard = ["set local time zone 'UTC'", ALONE, "set local role publisher", *[q for here in everyone for q in (here.context, here.not_older())], _still(active, switched)]
+        work = [*guard]
         if detail:
             # 비우는 동안에는 화면의 조회가 기다리므로 넣기 전에 따로 끝낸다. 그 뒤에 실패해도 화면은 옛 슬롯을 본다
-            _send(neon, univs, ALONE, "set local role publisher", *[q for here in everyone for q in (here.context, here.not_older())], _still(active), "select svc.reset_inactive_slot()")
-            work.append(_still(active))
+            _send(neon, univs, *guard, "select svc.reset_inactive_slot()")
         for univ, here in zip(univs, everyone):
             there = remote[univ.id]
             con.execute(*here.context)
-            work += [here.context, here.not_older(), *here.changes(there), *here.checks()]
+            work += [here.context, *here.changes(there), *here.checks()]
             if detail:
                 work += [*here.fill(target), *here.same_details(target)]
             results[univ.code] = here.shown, len(here.releases - there["releases"])
@@ -134,7 +136,7 @@ def upload(local, neon, univs):
 
 
 def _send(neon, univs, *work):
-    """더 새로운 결과가 있거나 다른 곳에서 먼저 올렸으면 이유를 알기 쉽게 바꾼다"""
+    """올리지 않은 이유를 알기 쉽게 바꾼다"""
     try:
         neon.run(*work)
     except NeonError as e:
@@ -143,26 +145,30 @@ def _send(neon, univs, *work):
         if older := re.search(r"NEWER:(\d+):([\d-]+)", str(e)):
             name = next(u.name for u in univs if u.id == int(older[1]))
             raise UploadRefused(f"{name}: Neon에 더 새로운 결과가 있어 올리지 않았습니다 ({older[2]} 기준)") from None
+        if str(e).startswith("55P03"):
+            raise UploadRefused("화면의 조회가 끝나지 않아 슬롯을 비우지 못했습니다. 잠시 뒤 다시 실행하세요") from None
+        if gap := re.match(r"P0001 (전환 후 .*)", str(e)):
+            raise UploadRefused(f"{gap[1]}. 잠시 뒤 다시 실행하세요") from None
         raise
 
 
-def _still(active):
-    """그 사이에 다른 곳에서 슬롯을 바꿨으면 글자를 숫자로 바꾸다 오류가 나서 모두 되돌아간다"""
-    return "select case when active_slot = %s then 0 else ('MOVED:' || active_slot)::int end from svc.published_state", (active,)
+def _still(active, switched):
+    """그 사이에 다른 곳에서 슬롯을 바꿨으면 글자를 숫자로 바꾸다 오류가 나서 모두 되돌아간다. 두 번 바꿔 같은 슬롯으로 돌아온 것도 찾는다"""
+    return "select case when active_slot = %s and switched_at = %s::timestamptz then 0 else ('MOVED:' || active_slot)::int end from svc.published_state", (active, switched)
 
 
 def _remote(neon, univs):
-    """(활성 슬롯, 대학마다 {이미 있는 게시, 실행, 격리 목록까지 올린 실행의 번호, 학생 상세의 지문})"""
+    """((활성 슬롯, 전환한 시각), 대학마다 {이미 있는 게시, 실행, 격리 목록까지 올린 실행의 번호, 학생 상세의 지문})"""
     _, digest = service_db.structure()
     (found,), = neon.run("select (select obj_description(oid, 'pg_namespace') from pg_namespace where nspname = 'svc') as digest")
     if found["digest"] != digest:
         raise UploadRefused("Neon의 구조가 schema.sql과 다릅니다. 먼저 python -m pipeline.service_db --neon을 실행하세요")
     rows = neon.run(*[("""select (select jsonb_agg(release_id) from svc.release where university_id = %s) as releases, jsonb_agg(run_id) as runs,
                             jsonb_agg(run_id) filter (where quarantine_listed) as listed from svc.pipeline_run where university_id = %s""", (u.id, u.id)) for u in univs])
-    ((active,),) = [[r["active_slot"] for r in rows] for rows in neon.run("select active_slot from svc.published_state")]
-    queries = [q for u in univs for q in (("select set_config('app.university_id', %s, true)", (str(u.id),)), _details(active))]
+    _, (state,) = neon.run("set local time zone 'UTC'", "select active_slot, switched_at from svc.published_state")
+    queries = [q for u in univs for q in (("select set_config('app.university_id', %s, true)", (str(u.id),)), _details(state["active_slot"]))]
     details = neon.run("set local time zone 'UTC'", "set local role publisher", *queries)[3::2]
-    return active, [{**{k: set(json.loads(v or "[]")) for k, v in r.items()}, "details": list(d.values())} for (r,), (d,) in zip(rows, details)]
+    return (state["active_slot"], state["switched_at"]), [{**{k: set(json.loads(v or "[]")) for k, v in r.items()}, "details": list(d.values())} for (r,), (d,) in zip(rows, details)]
 
 
 def _details(slot):

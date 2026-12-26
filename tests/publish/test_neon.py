@@ -281,8 +281,37 @@ def test_pub41_details_only_when_changed(local, neon):
     assert slot() != active and same(local, neon)
     look(neon.url, "update svc.published_state set min_gap = '1 hour'")     # 방금 전환했으면 옛 슬롯을 읽는 사람이 있을 수 있다
     look(neon.url, "delete from svc.grade_score")
-    with pytest.raises(NeonError, match="슬롯을 비울 수 없습니다"):
+    with pytest.raises(UploadRefused, match="^전환 후 .*슬롯을 비울 수 없습니다"):
         upload(local, neon)
+
+
+@pytest.mark.parametrize("counted, other", (("lms_enrollment", "internship"), ("internship", "lms_enrollment")))
+def test_pub37_demo_people_from_the_visible_slot(local, counted, other):
+    """체험 계정으로 고를 학생은 화면에 보이는 슬롯의 내역만 세어 정한다. 쉬는 슬롯까지 세면 로컬과 Neon이 다른 학생을 고른다"""
+    slot = local.sql("select active_slot from svc.published_state")[0]["active_slot"]
+    local.sql(f"delete from svc.{other} where university_id = 1")
+    before = local.sql(service_db.PICK, (1,))[0]
+    # 고른 학생의 내역이 보이는 슬롯에서는 없어지고 쉬는 슬롯에만 남는다
+    local.sql(f"delete from svc.{counted} where university_id = 1 and (slot = %s) = (student_key = %s)", (slot, before["student_key"]))
+    left = local.sql(f"""select t.student_key, count(*) n from svc.{counted} t join svc.advisor_assignment a using (slot, university_id, student_key)
+                         where slot = %s and university_id = 1 and a.professor_key = %s and a.ended_on is null group by 1 order by 2 desc, 1 limit 1""", (slot, before["professor_key"]))
+    assert left and local.sql(service_db.PICK, (1,)) == [{"professor_key": before["professor_key"], "student_key": left[0]["student_key"]}]
+
+
+def test_pub41_slot_is_read_or_switched(local, neon, monkeypatch):
+    """올리는 사이에 전환됐으면 같은 슬롯으로 돌아왔어도 멈춘다. 쉬는 슬롯을 읽는 사람이 있으면 이유를 알린다"""
+    upload(local, neon)
+    between(monkeypatch, lambda: look(neon.url, "update svc.published_state set switched_at = now()"))
+    with pytest.raises(UploadRefused, match="다시 실행하세요"):
+        upload(local, neon)
+    monkeypatch.undo()
+    look(neon.url, "delete from svc.grade_score")
+    with psycopg.connect(neon.url) as reader:
+        reader.execute("select count(*) from svc.student")
+        with pytest.raises(UploadRefused, match="조회가 끝나지 않아"):
+            upload(local, neon)
+    upload(local, neon)
+    assert same(local, neon)
 
 
 def test_pub38_emptied_meanwhile(local, neon, monkeypatch):
@@ -294,7 +323,7 @@ def test_pub38_emptied_meanwhile(local, neon, monkeypatch):
             other.admin = neon.admin
             prepare(other, None, ALL, reset=True)
     between(monkeypatch, empty_it)
-    with pytest.raises(NeonError, match="^23503"):
+    with pytest.raises(UploadRefused, match="다시 실행하세요"):
         upload(local, neon)
     assert all(look(neon.url, f"select count(*) n from svc.{t}") == [{"n": 0}] for t in TABLES)
     upload(local, neon)
