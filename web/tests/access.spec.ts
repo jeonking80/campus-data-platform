@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { asUser } from '@/lib/db'
 import { CLOSED } from '../playwright.config'
 import { hash } from '@/lib/session'
-import { cookie, expect, GAON, login, NURI, OPERATOR, sql, test } from './help'
+import { CAREER, cookie, expect, GAON, login, NURI, OPERATOR, PROFESSOR, sql, STUDENT, test } from './help'
 
 test('체험 로그인과 로그아웃을 키보드로 할 수 있다', async ({ page, context }) => {
   await page.goto('/')
@@ -142,7 +142,7 @@ test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다
   expect(await asUser('NOBODY', async () => 1)).toBeNull()
 })
 
-const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', { ...GAON, subject: 'CAREER_STAFF' }], ['/dashboard', { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }]] as const
+const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', CAREER], ['/students', CAREER], ['/students', PROFESSOR], ['/students', STUDENT], ['/students', GAON], ['/students', { ...GAON, issuer: 'demo:EMPTY' }], ['/dashboard', PROFESSOR], ['/dashboard', { issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }]] as const
 for (const [path, user] of PAGES)
   for (const colorScheme of ['light', 'dark'] as const)
     test(`WEB-06 WEB-07 접근성 오류가 없고 휴대전화 너비에서 넘치지 않는다: ${path} ${user.issuer} ${user.subject} ${colorScheme}`, async ({ page, as }) => {

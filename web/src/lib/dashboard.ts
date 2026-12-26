@@ -62,7 +62,13 @@ export class Metrics {
     return [...new Set(this.rows.map((r) => r.ref_year))].filter((y) => y > 0).sort((a, b) => b - a)
   }
 
-  row(code: MetricCode, year: number, department = '*'): Row | undefined {
+  /** 큰 숫자로 보여줄 범위. 대학 전체를 볼 수 없는 교수는 소속 학과 */
+  get scope(): { key: string; name: string | null } {
+    const row = this.rows.find((r) => r.department_key === '*') ?? this.rows[0]
+    return { key: row?.department_key ?? '*', name: row?.department_name ?? null }
+  }
+
+  row(code: MetricCode, year: number, department = this.scope.key): Row | undefined {
     return this.rows.find((r) => r.metric_code === code && r.ref_year === year && r.department_key === department)
   }
 

@@ -159,21 +159,21 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-http://localhost:3000 에서 대학과 역할을 고르면 통합 대시보드가 나옵니다. 데이터 운영 화면(실행 이력, 건수 대조, 격리 사유)은 대학 관리자와 데이터 운영자만 볼 수 있습니다.
+http://localhost:3000 에서 대학과 역할을 고르면 통합 대시보드가 나옵니다. 데이터 운영 화면(실행 이력, 건수 대조, 격리 사유)은 대학 관리자와 데이터 운영자만 볼 수 있습니다. 학생 관리 화면은 취업지원 담당자와 사업단 담당자, 그리고 아래의 SSO로 들어온 교수가 보며, 역할마다 보이는 학생과 항목이 다릅니다.
 
 ### 대학 계정으로 로그인 (SSO)
 
-대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 600MB 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다.
+대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 600MB 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다. 학생과 교수 계정은 게시한 데이터에서 한 명씩 고르므로 **게시한 뒤에** 실행하고, 서비스 DB를 새로 만들었으면 다시 실행합니다.
 
 ```bash
 uv run python -m pipeline.sso
 ```
 
 ```bash
-docker compose --profile sso up -d --wait keycloak
+docker compose --profile sso up -d --wait --force-recreate keycloak
 ```
 
-http://localhost:3000 의 로그인 화면에서 대학을 고르고 `admin`, `career`, `project`(대학)나 `platform`, `operator`(플랫폼)로 로그인합니다. 비밀번호는 모두 `.env`의 `SSO_USER_PASSWORD`입니다. `newcomer`는 로그인 서버에만 있고 이 서비스에는 등록하지 않은 사람이라 거부됩니다.
+http://localhost:3000 의 로그인 화면에서 대학을 고르고 `admin`, `career`, `project`, `professor`, `student`(대학)나 `platform`, `operator`(플랫폼)로 로그인합니다. 비밀번호는 모두 `.env`의 `SSO_USER_PASSWORD`입니다. `newcomer`는 로그인 서버에만 있고 이 서비스에는 등록하지 않은 사람이라 거부됩니다.
 
 Keycloak으로 로그인하는 시험은 `web` 폴더에서 `npm run build`를 한 뒤 실행합니다. 3000번 포트를 씁니다.
 

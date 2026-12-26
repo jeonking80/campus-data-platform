@@ -1,5 +1,5 @@
 import { attachDatabasePool } from '@vercel/functions'
-import { Pool, type PoolClient, types } from 'pg'
+import { DatabaseError, Pool, type PoolClient, types } from 'pg'
 import { demoEnabled, isDemo } from './demo'
 import { setting } from './env'
 import type { Role } from './roles'
@@ -45,17 +45,21 @@ export async function endSession(token: string): Promise<string | null> {
   return (await pool().query('select svc.end_session($1) as issuer', [hash(token)])).rows[0].issuer
 }
 
+/** DB 오류에는 행의 내용과 입력한 값이 들어 있을 수 있다. 서버 기록에 남지 않도록 종류만 남긴다 */
+const nameless = (error: unknown) => (error instanceof DatabaseError ? Object.assign(new Error(`DB 오류 ${error.code}`), { code: error.code }) : error)
+
 /**
  * 로그인한 사용자의 권한으로 읽는다. 사용자 문맥은 이 함수에서만 설정한다 (데이터 설계서 10장).
  * 문맥은 트랜잭션이 끝나면 사라지므로 접속을 다시 써도 앞사람의 권한이 남지 않는다.
  * 한 화면의 조회를 모두 work 안에서 하면 도중에 게시가 바뀌어도 옛 값과 새 값이 섞이지 않는다.
  * 세션이 없거나 끝났거나 계정이 막혔으면 null. 체험 로그인을 끄면 이미 로그인한 체험 계정도 막힌다.
+ * 열람 기록을 남기는 화면만 write를 켠다. 기록과 조회가 한 트랜잭션이므로 기록에 실패하면 아무것도 돌려주지 않는다.
  */
-export async function asUser<T>(token: string, work: (db: PoolClient, user: User) => Promise<T>): Promise<T | null> {
+export async function asUser<T>(token: string, work: (db: PoolClient, user: User) => Promise<T>, write = false): Promise<T | null> {
   const db = await pool().connect()
   let broken = false
   try {
-    await db.query('begin isolation level repeatable read read only')
+    await db.query(`begin isolation level repeatable read ${write ? 'read write' : 'read only'}`)
     const { rows } = await db.query(
       `select user_id, role, issuer, set_config('app.user_id', user_id::text, true), set_config('app.role', role, true),
          set_config('app.university_id', coalesce(university_id::text, ''), true), set_config('app.person_key', coalesce(person_key::text, ''), true)
@@ -68,7 +72,7 @@ export async function asUser<T>(token: string, work: (db: PoolClient, user: User
     return result
   } catch (error) {
     await db.query('rollback').catch(() => (broken = true))
-    throw error
+    throw nameless(error)
   } finally {
     db.release(broken) // 되돌리지 못한 접속은 다시 쓰지 않는다
   }

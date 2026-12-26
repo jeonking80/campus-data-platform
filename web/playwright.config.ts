@@ -5,7 +5,8 @@ if (!process.env.TEST_ADMIN_URL) throw new Error('저장소의 맨 위 폴더에
 export const PORT = 3101
 export const CLOSED = 3102 // 체험 로그인과 SSO를 모두 끈 서버
 
-const server = (port: number, env = {}) => ({ command: `npx next start -H 127.0.0.1 -p ${port}`, url: `http://127.0.0.1:${port}/login`, env, reuseExistingServer: false })
+// 서버의 기록에 개인정보가 없는지 시험이 읽는다
+const server = (port: number, env = {}) => ({ command: `npx next start -H 127.0.0.1 -p ${port} >> "$SERVER_LOG" 2>&1`, url: `http://127.0.0.1:${port}/login`, env, reuseExistingServer: false })
 
 export default defineConfig({
   testDir: 'tests',

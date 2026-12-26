@@ -34,6 +34,24 @@ def fill(gaon):
         gaon.program(p, 2024)
 
 
+# 학번의 끝자리. 셋 다 교수의 담당 학생이고 4학년이다. SCRIPT는 실습에도 참여했다
+FORMULA, SCRIPT, FAILS = 33, 45, 37
+
+
+def people(school):
+    """화면에서 문제가 될 수 있는 이름과, 담당이 끝난 학생"""
+    for n, name in ((FORMULA, "=1+1"), (SCRIPT, "<script>window.hacked = 1</script>&\"'"), (FAILS, "기록실패학생")):
+        school.pii[n].update(full_name=name, phone=f"000-1234-{n:04}", email=f"{n}@example.invalid")
+    school.add("advisor_assignment", student_key=school.pii[1]["student_key"], professor_key=school.rows["professor"][0]["professor_key"], started_on=date(2024, 3, 1), ended_on=date(2025, 2, 28))
+
+
+# 열람 기록을 남기지 못하는 학생. DB 오류에 학번과 이름이 들어 있다
+FAILURE = """
+    create function public.fail() returns trigger language plpgsql as $$ begin raise exception '기록 실패 {student_no}' using detail = '{full_name}'; end $$;
+    create trigger fail before insert on svc.access_log for each row when (new.student_key = '{student_key}') execute function public.fail();
+"""
+
+
 def bad(count, reason, column=None, derived=False, record=None):
     """격리한 행. 원래 값에 학번이 들어 있다"""
     return [{"origin": "INPUT", "row_key": None, "row_no": 900 + n, "source_record_id": record and f"{record}{n}", "column_name": column, "reason_code": reason, "is_derived": derived,
@@ -75,6 +93,8 @@ def seed(admin, name, ops_login, folder):
     gaon.bad = {"EMPLOYMENT": bad(3, "DUPLICATE_EXACT", record="70") + [{**r, "row_no": 950} for r in bad(1, "STUDENT_NOT_FOUND", "STUDENT_NO", record="71")],
                 "GRADE": bad(2, "RANGE_INVALID", "SCORE", record="80"), "INTERNSHIP": bad(105, "PARENT_QUARANTINED", derived=True, record="I-")}
     world.schools["NURI"].bad = {"GRADE": bad(2, "RANGE_INVALID", "SCORE", record="90")}
+    for school in world.schools.values():
+        people(school)
     world.sql("update svc.published_state set min_gap = '0'")
     before = DAYS[0] - timedelta(days=1)         # 게시하지 않고 지나간 날. 하루에 두 번 실행했다
     world.save(before)
@@ -86,6 +106,10 @@ def seed(admin, name, ops_login, folder):
     world.publish(DAYS[1])
     world.sql(ADJUST)
     service_db.demo_accounts(admin, name, UNIVS.values())
+    world.sql(FAILURE.format(**gaon.pii[FAILS]))
+    for code, school in world.schools.items():
+        for role, person in (("PROFESSOR", school.rows["professor"][0]["professor_key"]), ("STUDENT", school.pii[SCRIPT]["student_key"])):
+            world.sql("insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s)", (school.id, f"demo:{code}", role, role, person))
     world.sql("""insert into svc.university values (8, 'EMPTY', '게시 전 대학교', 'KR-11'), (9, 'FAILED', '첫 게시 실패 대학교', 'KR-11');
         insert into svc.published_university (university_id, last_attempt_as_of, last_attempt_status, last_attempt_at, last_failed_sources) values (9, '2026-12-20', 'FAILED', now(), '{HAKSA}');
         insert into svc.sso_config (issuer, university_id, client_id) values ('demo:EMPTY', 8, 'demo'), ('demo:FAILED', 9, 'demo');
@@ -100,7 +124,7 @@ def main():
             con.execute(f"create role {login} login password '{password}' in role app_user")
         url = "postgresql://{user}:{password}@{host}:{port}/{dbname}".format
         env = {**os.environ, "DATABASE_URL": url(**{**admin, "user": login, "password": password, "dbname": name}), "TEST_ADMIN_URL": url(**{**admin, "dbname": name}),
-               "SESSION_SECRET": secrets.token_hex(32), "DEMO_LOGIN": "1"}
+               "SESSION_SECRET": secrets.token_hex(32), "DEMO_LOGIN": "1", "SERVER_LOG": f"{folder}/server.log", "PYTHON": sys.executable}
         try:
             return subprocess.run(["npx", "playwright", "test", *sys.argv[1:]], cwd=ROOT / "web", env=env).returncode
         finally:

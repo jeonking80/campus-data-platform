@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { Table } from '@/components/table'
 import { asCurrentUser } from '@/lib/current'
 import { SOURCES } from '@/lib/dashboard'
 import { balanced, type Counts, days, FAILURES, ITEMS, items, publications, REASONS, reasons, type Run, runs, STATUS, TABLES, type YearCount, yearCounts } from '@/lib/operations'
@@ -121,7 +122,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
             <h2 id="reasons">격리 사유</h2>
             {found.reasons.length ? (
               <>
-                <Table name="격리 사유" head={['대학', '표', '열', '사유', '구분', '건수']} numbers={1}>
+                <Table name="격리 사유" head={['대학', '표', '열', '사유', '구분', '건수']}>
                   {found.reasons.map((r) => (
                     <tr key={[r.university, r.source_table, r.column_name, r.reason_code, r.is_derived].join()}>
                       <th scope="row">{r.university}</th>
@@ -230,26 +231,5 @@ function RunTable({ name, runs }: { name: string; runs: Run[] }) {
         </tr>
       ))}
     </Table>
-  )
-}
-
-/** numbers: 오른쪽으로 맞출 마지막 열의 수. 건수 열은 이름으로 안다 */
-function Table({ name, head, numbers = 0, children }: { name: string; head: string[]; numbers?: number; children: React.ReactNode }) {
-  const right = new Set([...COUNT_HEAD.slice(0, 4), '이전 격리', '걸린 시간', ...(numbers ? head.slice(-numbers) : [])])
-  return (
-    <div className="scroll" tabIndex={0} role="region" aria-label={`${name} 표`}>
-      <table>
-        <thead>
-          <tr>
-            {head.map((h) => (
-              <th key={h} scope="col" className={right.has(h) ? 'number' : undefined}>
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
   )
 }

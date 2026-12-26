@@ -1,5 +1,6 @@
 """로컬의 대학별 로그인 서버(Keycloak)와 여기로 로그인할 가상 사용자. 준비: uv run python -m pipeline.sso
-realm 설정(.local/keycloak)을 만들고 같은 사용자를 서비스 DB에 등록한다. 여러 번 실행해도 된다"""
+realm 설정(.local/keycloak)을 만들고 같은 사용자를 서비스 DB에 등록한다. 여러 번 실행해도 된다.
+학생과 교수는 게시한 데이터에서 한 명씩 고르므로, 서비스 DB를 새로 만들었으면 게시한 뒤에 다시 실행한다"""
 import json
 import uuid
 
@@ -10,6 +11,7 @@ from . import service_db, settings
 CLIENT = "campus-web"
 # 로그인 이름: 역할. 역할은 서비스 DB에만 있고 로그인 서버에는 넣지 않는다
 STAFF = {"admin": "UNIV_ADMIN", "career": "CAREER_STAFF", "project": "PROJECT_STAFF"}
+PEOPLE = {"professor": "PROFESSOR", "student": "STUDENT"}
 PLATFORM = {"platform": "PLATFORM_ADMIN", "operator": "DATA_OPERATOR"}
 STRANGER = "newcomer"           # 로그인 서버에는 있지만 이 서비스에는 등록하지 않은 사람
 
@@ -43,6 +45,30 @@ def accounts(found):
         for realm, issuer, univ, roles in found for user, role in roles.items()]
 
 
+# 담당 학생이 가장 많은 교수와, 그 교수의 학생 가운데 볼 내역이 가장 많은 학생
+PICK = """
+    with now as (select a.professor_key, a.student_key from svc.advisor_assignment a join svc.published_state p on p.active_slot = a.slot where a.university_id = %s and a.ended_on is null),
+    chosen as (select professor_key from now group by 1 order by count(*) desc, 1 limit 1)
+    select professor_key, student_key from now join chosen using (professor_key)
+    order by (select count(*) from svc.lms_enrollment l where l.student_key = now.student_key) + (select count(*) from svc.internship i where i.student_key = now.student_key) desc, student_key limit 1"""
+
+
+def people(con, found):
+    """학생과 교수의 계정을 게시된 사람과 연결한다. 게시한 학생이 없는 대학의 realm을 돌려준다"""
+    missing = []
+    for realm, issuer, univ, _ in found:
+        if univ is None:
+            continue
+        picked = con.execute(PICK, (univ,)).fetchone()
+        if not picked:
+            missing.append(realm)
+            continue
+        for (user, role), person in zip(PEOPLE.items(), picked):
+            con.execute("""insert into svc.user_account (university_id, issuer, subject, role, person_key) values (%s, %s, %s, %s, %s)
+                on conflict (issuer, subject) do update set person_key = excluded.person_key""", (univ, issuer, subject(realm, user), role, person))
+    return missing
+
+
 def main():
     env = settings.load_env()
     if not env.get("SSO_USER_PASSWORD"):
@@ -50,14 +76,17 @@ def main():
         return 2
     found, folder = realms(settings.universities().values(), env.get("KEYCLOAK_PORT", 8080)), settings.ROOT / ".local" / "keycloak"
     folder.mkdir(parents=True, exist_ok=True)
-    for realm, _, _, roles in found:
-        text = json.dumps(settings_of(realm, [*roles, STRANGER], env["SSO_USER_PASSWORD"], "http://localhost:3000"), ensure_ascii=False, indent=2)
+    for realm, _, univ, roles in found:
+        text = json.dumps(settings_of(realm, [*roles, *(PEOPLE if univ else ()), STRANGER], env["SSO_USER_PASSWORD"], "http://localhost:3000"), ensure_ascii=False, indent=2)
         (folder / f"{realm}-realm.json").write_text(text, encoding="utf-8")
     with psycopg.connect(**settings.postgres(env, "SERVICE_PORT", 5434, dbname=service_db.NAME, user="postgres", password=env["SERVICE_ADMIN_PASSWORD"]), options="-c role=migrator") as con:
         for query, params in accounts(found):
             con.execute(query, params)
+        missing = people(con, found)
     print(f"만들었습니다: {', '.join(r[0] for r in found)}. 로그인 서버를 시작하세요: docker compose --profile sso up -d --wait keycloak")
-    print(f"로그인 이름: {', '.join([*STAFF])} (대학), {', '.join(PLATFORM)} (플랫폼). 비밀번호는 .env의 SSO_USER_PASSWORD")
+    print(f"로그인 이름: {', '.join([*STAFF, *PEOPLE])} (대학), {', '.join(PLATFORM)} (플랫폼). 비밀번호는 .env의 SSO_USER_PASSWORD")
+    if missing:
+        print(f"게시한 학생이 없어 학생과 교수 계정은 등록하지 못했습니다: {', '.join(missing)}. 게시한 뒤 다시 실행하세요")
     return 0
 
 

@@ -18,21 +18,23 @@ const QUALITY: MetricCode[] = ['UNREGISTERED_COUNT', 'QUARANTINED_COUNT', 'SIDO_
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ year?: string | string[] }> }) {
   const asked = Number((await searchParams).year)
   const [status, data, first] = await asCurrentUser(async (db, user) => [await release(db), await metrics(db), screens(user.role)[0]] as const)
-  if (!status) {
-    // 대학에 속하지 않은 사용자
-    if (first && first !== DASHBOARD) redirect(first.href)
+  if (first && first !== DASHBOARD) redirect(first.href)
+  if (!first || !status)
     return (
       <>
         <h1>{DASHBOARD.name}</h1>
         <p className="empty">볼 수 있는 화면이 없습니다.</p>
       </>
     )
-  }
 
   const year = data.years.includes(asked) ? asked : data.years[0]
+  const department = data.scope.name // 교수에게만 있다. 대학 단위로만 계산하는 지표는 '데이터 없음'이 아니라 아예 보여주지 않는다
+  const employment = EMPLOYMENT.filter((c) => !department || data.rows.some((r) => r.metric_code === c))
   return (
     <>
-      <h1>통합 대시보드</h1>
+      <h1>
+        통합 대시보드{department && <span className="scope"> {department}</span>}
+      </h1>
       <ReleaseStatus release={status} version={data.version} />
       {year === undefined ? (
         <p className="empty">보여줄 지표가 없습니다. 처음 게시하면 여기에 나타납니다.</p>
@@ -46,7 +48,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             ))}
           </nav>
           <Group id="employment" title="취업" scope={`${year}년 졸업자`} state={data.row('EMP_RATE', year)?.period_state}>
-            {EMPLOYMENT.map((c) => (
+            {employment.map((c) => (
               <Tile key={c} code={c} row={data.row(c, year)} />
             ))}
           </Group>
@@ -55,40 +57,46 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               <Tile key={c} code={c} row={data.row(c, year)} />
             ))}
           </Group>
-          <Group id="industry" title="산학협력" scope={`${year}학년도`} state={data.row('COMPANY_COUNT', year)?.period_state}>
-            {INDUSTRY.map((c) => (
-              <Tile key={c} code={c} row={data.row(c, year)} />
-            ))}
-          </Group>
+          {!department && (
+            <>
+              <Group id="industry" title="산학협력" scope={`${year}학년도`} state={data.row('COMPANY_COUNT', year)?.period_state}>
+                {INDUSTRY.map((c) => (
+                  <Tile key={c} code={c} row={data.row(c, year)} />
+                ))}
+              </Group>
 
-          <section aria-labelledby="by-department">
-            <h2 id="by-department">학과별 취업률</h2>
-            <DepartmentRates code="EMP_RATE" departments={data.departments(['EMP_RATE'], year)} rowOf={(d) => data.row('EMP_RATE', year, d)} />
-          </section>
-          <section aria-labelledby="learning">
-            <h2 id="learning">학과별 교육 이수 현황</h2>
-            <MetricTable head="학과" codes={EDUCATION} lines={data.departments(EDUCATION, year).map((d) => ({ ...d, rowOf: (c) => data.row(c, year, d.key) }))} />
-          </section>
+              <section aria-labelledby="by-department">
+                <h2 id="by-department">학과별 취업률</h2>
+                <DepartmentRates code="EMP_RATE" departments={data.departments(['EMP_RATE'], year)} rowOf={(d) => data.row('EMP_RATE', year, d)} />
+              </section>
+              <section aria-labelledby="learning">
+                <h2 id="learning">학과별 교육 이수 현황</h2>
+                <MetricTable head="학과" codes={EDUCATION} lines={data.departments(EDUCATION, year).map((d) => ({ ...d, rowOf: (c) => data.row(c, year, d.key) }))} />
+              </section>
+            </>
+          )}
           <section aria-labelledby="by-year">
             <h2 id="by-year">졸업연도별 취업 지표</h2>
             <MetricTable
               head="졸업연도"
-              codes={EMPLOYMENT}
+              codes={employment}
               lines={data.years.map((y) => ({ key: String(y), name: `${y}년`, note: PERIOD[data.row('EMP_RATE', y)?.period_state ?? 'FINAL'], rowOf: (c) => data.row(c, y) }))}
             />
           </section>
-          <section aria-labelledby="quality">
-            <h2 id="quality">취업 통계에서 확인이 필요한 인원</h2>
-            <MetricTable
-              head="졸업연도"
-              codes={QUALITY}
-              lines={data.years.map((y) => ({ key: String(y), name: `${y}년`, note: PERIOD[data.row('UNREGISTERED_COUNT', y)?.period_state ?? 'FINAL'], rowOf: (c) => data.row(c, y) }))}
-            />
-            <p className="help">
-              미상은 취업자로 세지 않고 분모에는 남깁니다. 이와 별도로 학적 자료의 오류로 집계에서 빠진 졸업자(졸업자 격리)는 모든 연도를 합해{' '}
-              <strong>{show('GRAD_QUARANTINED_COUNT', data.row('GRAD_QUARANTINED_COUNT', 0)).text}</strong>입니다.
-            </p>
-          </section>
+          {!department && (
+            <section aria-labelledby="quality">
+              <h2 id="quality">취업 통계에서 확인이 필요한 인원</h2>
+              <MetricTable
+                head="졸업연도"
+                codes={QUALITY}
+                lines={data.years.map((y) => ({ key: String(y), name: `${y}년`, note: PERIOD[data.row('UNREGISTERED_COUNT', y)?.period_state ?? 'FINAL'], rowOf: (c) => data.row(c, y) }))}
+              />
+              <p className="help">
+                미상은 취업자로 세지 않고 분모에는 남깁니다. 이와 별도로 학적 자료의 오류로 집계에서 빠진 졸업자(졸업자 격리)는 모든 연도를 합해{' '}
+                <strong>{show('GRAD_QUARANTINED_COUNT', data.row('GRAD_QUARANTINED_COUNT', 0)).text}</strong>입니다.
+              </p>
+            </section>
+          )}
 
           <section aria-labelledby="terms">
             <h2 id="terms">표시의 뜻</h2>

@@ -16,6 +16,7 @@ async function login(page: Page, place: string, user: string, secret = password)
 
 const PEOPLE = [
   ['가온대학교', 'admin', '대학 관리자', '/dashboard'], ['가온대학교', 'career', '취업지원 담당자', '/dashboard'], ['가온대학교', 'project', '사업단 담당자', '/dashboard'],
+  ['가온대학교', 'professor', '교수', '/dashboard'], ['가온대학교', 'student', '학생', /\/students\/[0-9a-f-]{36}$/], ['누리대학교', 'professor', '교수', '/dashboard'], ['누리대학교', 'student', '학생', /\/students\/[0-9a-f-]{36}$/],
   ['누리대학교', 'admin', '대학 관리자', '/dashboard'], ['누리대학교', 'career', '취업지원 담당자', '/dashboard'], ['누리대학교', 'project', '사업단 담당자', '/dashboard'],
   ['플랫폼 운영', 'operator', '데이터 운영자', '/operations'], ['플랫폼 운영', 'platform', '플랫폼 관리자', '/dashboard'],
 ] as const

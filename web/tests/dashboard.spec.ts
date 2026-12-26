@@ -1,6 +1,6 @@
 import { metrics } from '@/lib/dashboard'
 import { asUser } from '@/lib/db'
-import { expect, GAON, login, NURI, sql, table, test } from './help'
+import { expect, GAON, login, NURI, PROFESSOR, sql, table, test } from './help'
 
 const TILES = {
   EMP_RATE: ['취업률', '취업자', '취업대상자'],
@@ -85,6 +85,24 @@ for (const [id, name, user, version] of [[1, '가온대학교', GAON, 1], [2, '�
       await expect(page.locator('#quality ~ .help strong')).toHaveText(at('GRAD_QUARANTINED_COUNT', 0).text)
     }
   })
+
+test('WEB-01 교수에게는 소속 학과의 값만 보이고, 대학 단위로만 계산하는 지표는 없다', async ({ page, as }) => {
+  const { rows, at } = await answers(1, 1)
+  const own = rows.filter((r) => r.department_key === '010')
+  const years = [...new Set(own.map((r) => r.ref_year))].sort((a, b) => b - a)
+  const codes = Object.keys(TILES).filter((c) => own.some((r) => r.metric_code === c)) as (keyof typeof TILES)[]
+  expect(codes).toEqual(['EMP_RATE', 'EMP_INFO_RATE', ...EDUCATION])
+  await as(PROFESSOR)
+  await expect(page.locator('h1')).toHaveText('통합 대시보드 학과 010')
+  for (const year of years) {
+    await page.goto(`/dashboard?year=${year}`)
+    await expect(page.locator('.tile h3')).toHaveText(codes.map((c) => TILES[c][0] as string))
+    for (const c of codes) await expect(page.getByRole('article', { name: TILES[c][0], exact: true }).locator('.value')).toHaveText(at(c, year, '010')?.text ?? NONE)
+    expect((await table(page, /^졸업연도별 취업률/)).slice(1)).toEqual(years.map((y) => [`${y}년${y === 2026 ? '잠정' : ''}`, ...['EMP_RATE', 'EMP_INFO_RATE'].map((c) => at(c, y, '010')?.text ?? NONE)]))
+  }
+  await expect(page.locator('main')).not.toContainText('대학 전체')
+  await expect(page.locator('main table')).toHaveCount(1)
+})
 
 test('WEB-02 0.0%, 비공개, 계산 불가, 데이터 없음을 서로 다르게 보여준다', async ({ page, as }) => {
   await as(GAON)

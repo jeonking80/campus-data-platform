@@ -23,7 +23,7 @@ async function read(page: Page) {
   const seen = new Map<string, string>()
   const next = [new URL(page.url()).pathname]
   for (let path = next.shift(); path; path = next.shift()) {
-    if (seen.has(path)) continue
+    if (seen.has(path) || path.startsWith('/students')) continue // 학생 상세는 아직 공개 데모에 올리지 않았다
     await open(page, new URL(path, page.url()).href)
     await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
     seen.set(path, await page.locator('body').innerText())

@@ -160,7 +160,7 @@ test('운영 화면은 대학 관리자와 데이터 운영자만 보고, 대학
     await as({ ...GAON, subject }, '/operations')
     await expect(page.locator('.empty')).toHaveText('이 화면은 대학 관리자와 데이터 운영자만 볼 수 있습니다.')
     await expect(page.locator('table')).toHaveCount(0)
-    await expect(menu).toHaveText(['통합 대시보드'])
+    await expect(menu).toHaveText(['통합 대시보드', '학생 관리'])
   }
   for (const path of ['/dashboard', '/operations']) {
     await as({ issuer: 'demo:PLATFORM', subject: 'PLATFORM_ADMIN' }, path) // 대학이 없고 볼 화면도 아직 없다
