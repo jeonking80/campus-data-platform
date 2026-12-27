@@ -9,7 +9,7 @@ from harness import kst
 from pipeline import __main__ as cli
 from pipeline import ops, settings
 from pipeline.runner import Clock
-from pipeline.schedule import every_day
+from pipeline.schedule import every_day, next_start
 
 DAY = date(2026, 12, 23)
 
@@ -95,3 +95,10 @@ def test_tf05_failure_does_not_stop_the_next_day(caplog):
     with caplog.at_level(logging.INFO):
         assert len(run_until(kst(2026, 12, 23, 1), kst(2026, 12, 24, 12), job)) == 2
     assert "RuntimeError (test_daily.py:" in caplog.text and "2023100001" not in caplog.text
+
+
+def test_tf05_does_not_start_twice_on_the_same_day():
+    def back(clock, count):
+        clock.time -= timedelta(seconds=10)     # 시작하자마자 시계가 02:00 앞으로 맞춰진다
+    assert run_until(kst(2026, 12, 23, 1), kst(2026, 12, 24, 12), back) == [kst(2026, 12, 23, 2), kst(2026, 12, 24, 2)]
+    assert next_start(kst(2026, 12, 25, 1, 5), time(2), date(2026, 12, 25)) == kst(2026, 12, 26, 2)      # 잠들었다가 01:00에 깨어나 늦게 시작한 날
