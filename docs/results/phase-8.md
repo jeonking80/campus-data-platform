@@ -118,6 +118,7 @@ GitHub에서 새로 받은 폴더에서 README에 적힌 명령을 그대로 꺼
 ## 세 번째 작업: 시연 영상과 요약 PDF
 
 - 실행일: 2026-12-27
+- 커밋: `efc3dd5`, [CI 통과](https://github.com/jeonking80/campus-data-platform/actions/runs/52105302509)
 - 환경: 로컬 Docker와 Chromium. 게시해 둔 서비스 DB를 건드리지 않도록 저장소를 따로 받아 빈 볼륨에서 다시 실행
 
 ### 만든 것
