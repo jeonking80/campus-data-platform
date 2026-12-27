@@ -21,13 +21,15 @@ async function connect(issuer: string): Promise<oidc.Configuration> {
   return discover(found.issuer, found.client_id)
 }
 
-const isLocal = (url: URL) => ['localhost', '127.0.0.1'].includes(url.hostname) // 이 PC의 로그인 서버만 http를 허용한다
+const isLocal = (url: string) => URL.canParse(url) && ['localhost', '127.0.0.1'].includes(new URL(url).hostname)
+/** http는 화면과 로그인 서버가 모두 이 PC에 있을 때만 허용한다. 실제 서버에서는 관리자가 그 서버 안의 주소를 등록할 수 없다 */
+const plainAllowed = (issuer: string) => isLocal(issuer) && isLocal(process.env.APP_URL ?? '')
 
 /** 로그인 서버의 설정을 읽는다. 서버가 스스로 밝힌 발급자가 적은 것과 한 글자라도 다르면 거부한다. 라이브러리는 설정 문서의 주소를 넣거나 끝에 /만 더한 것을 같다고 본다 */
 async function discover(issuer: string, client: string): Promise<oidc.Configuration> {
   const url = new URL(issuer)
   const execute = [oidc.enableNonRepudiationChecks] // 토큰을 직접 받아 왔더라도 서명을 확인한다
-  if (isLocal(url)) execute.push(oidc.allowInsecureRequests)
+  if (plainAllowed(issuer)) execute.push(oidc.allowInsecureRequests)
   const config = await oidc.discovery(url, client, undefined, oidc.None(), { execute, timeout: 10 })
   if (config.serverMetadata().issuer !== issuer) throw new Error('발급자가 다름')
   return config
@@ -37,7 +39,7 @@ async function discover(issuer: string, client: string): Promise<oidc.Configurat
 export function isIssuer(text: string): boolean {
   if (!URL.canParse(text) || /[\s?#]/.test(text)) return false
   const url = new URL(text)
-  return !url.username && !url.password && (url.protocol === 'https:' || (url.protocol === 'http:' && isLocal(url)))
+  return !url.username && !url.password && (url.protocol === 'https:' || (url.protocol === 'http:' && plainAllowed(text)))
 }
 
 /** 이 주소의 로그인 서버가 답하는가 */

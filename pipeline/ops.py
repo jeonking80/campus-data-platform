@@ -62,6 +62,10 @@ class Ops:
                     for number, kind in held:
                         con.execute(f"select pg_advisory_unlock{kind}(%s, %s)", (LOCK_CLASS, number))
 
+    def daily(self):
+        """모든 대학의 하루치 처리(daily)의 잠금. 손으로 실행한 것과 예약 실행이 겹치지 않게 한다. 대학의 번호는 1부터라 0은 비어 있다"""
+        return self._hold((0, False))
+
     def university(self, university_id, alone=False):
         """대학 단위의 잠금. 수집은 함께 쥐고 재처리는 혼자 쥔다. 재처리하는 동안 새 상태가 옛 상태 위에 쌓이는 것을 막는다"""
         return self._hold((_university(university_id), not alone))

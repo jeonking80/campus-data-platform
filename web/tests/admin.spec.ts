@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { type Account, CAREER, cookie, expect, fresh, GAON, login, NURI, PLATFORM, REAL_ADMIN, REAL_PLATFORM, sql, table, test } from './help'
 import { idp } from './idp'
+import { CLOSED } from '../playwright.config'
 
 /** 시스템 관리 화면 (ROL-08, ROL-10~14). 게시 전 대학교(8번)와 플랫폼의 실제 관리자로 바꾸고, DB를 바로 읽어 비교한다 */
 const SELF = 'http://localhost:3101'
@@ -16,9 +17,9 @@ function packed(fields: Record<string, string>): FormData {
   form.append('0', '[null,"$K1"]') // 앞에 온 값만 양식으로 읽으므로 마지막에 둔다
   return form
 }
-async function invoke(request: APIRequestContext, account: Account | null, name: string, fields: Record<string, string>, origin = SELF) {
+async function invoke(request: APIRequestContext, account: Account | null, name: string, fields: Record<string, string>, origin = SELF, server = SELF) {
   const [id] = manifest.find(([, a]) => a.exportedName === name) as [string, unknown]
-  const answer = await request.post(`${SELF}/admin`, {
+  const answer = await request.post(`${server}/admin`, {
     headers: { 'next-action': id, origin, ...(account && { cookie: `session=${await login(account)}` }) },
     multipart: packed(fields),
     maxRedirects: 0,
@@ -170,7 +171,7 @@ test('ROL-10 ROL-03 저장 기능은 정한 역할만 쓸 수 있고, 체험 계
   }
 })
 
-test('플랫폼 관리자가 등록한 대학의 첫 관리자가 그 대학의 로그인 서버로 로그인한다', async ({ page, as, browser }) => {
+test('플랫폼 관리자가 등록한 대학의 첫 관리자가 그 대학의 로그인 서버로 로그인한다', async ({ page, as, browser, request }) => {
   const server = await idp()
   const id = 100 + (Date.now() % 9000)
   const name = `시험 대학교 ${id}`
@@ -214,6 +215,9 @@ test('플랫폼 관리자가 등록한 대학의 첫 관리자가 그 대학의 
       await register(issuer)
       await expect(sso.getByRole('status'), issuer).toHaveText('발급자는 https://로 시작하는 주소입니다. 물음표 뒤는 적지 않습니다.')
     }
+    // 화면이 이 PC의 주소로 열리지 않은 서버에서는 이 PC의 로그인 서버도 http로 등록할 수 없다
+    const closed = `http://localhost:${CLOSED}`
+    expect(await invoke(request, REAL_PLATFORM, 'addIssuer', { university: String(id), issuer: server.issuer, client: 'campus-web' }, closed, closed)).toMatchObject({ message: '발급자는 https://로 시작하는 주소입니다. 물음표 뒤는 적지 않습니다.' })
     await register(server.issuer.replace(/127\.0\.0\.1|localhost/, (h) => (h === 'localhost' ? '127.0.0.1' : 'localhost')))
     await expect(sso.getByRole('status')).toContainText('로그인 서버에서 설정을 읽지 못했습니다')
     for (const issuer of [`${server.issuer}/`, `${server.issuer}/.well-known/openid-configuration`]) {

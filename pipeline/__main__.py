@@ -1,6 +1,7 @@
 """수집, 검증, 정제, 게시를 실행한다.
   uv run python -m pipeline run --univ GAON --day 2026-12-23
   uv run python -m pipeline daily
+  uv run python -m pipeline schedule --at 02:00
   uv run python -m pipeline reprocess --univ GAON --from 2026-12-20
   uv run python -m pipeline publish --day 2026-12-23
   uv run python -m pipeline upload
@@ -8,7 +9,7 @@
 """
 import argparse
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import boto3
 import pyarrow.fs
@@ -19,6 +20,7 @@ from .career import CareerApi
 from .process import GlueEngine, Processor
 from .publish import Publisher, PublishFailed, PublishRefused
 from .runner import DEPENDS, Runner
+from .schedule import every_day
 from .sources import KST, Oracle, Postgres
 
 
@@ -84,15 +86,23 @@ def report(records, univ, days):
 def daily(env, univs, records, day):
     """모든 대학의 하루치를 수집하고 정제한 뒤 게시한다. 한 대학이 실패해도 나머지는 계속한다. 실패한 대학은 게시가 직전 결과를 유지한다"""
     codes = []
-    with GlueEngine() as engine:
-        for univ in univs.values():
-            print(univ.name)
-            try:
-                codes.append(report(records, univ, {day: build(env, univ, engine).run_day(day)}))
-            except ValueError as e:
-                print(e)
-                codes.append(2)
-    return max(*codes, publish(env, univs, records, day))
+    with records.daily() as lock:
+        if not lock:
+            print("앞에서 시작한 daily가 끝나지 않아 시작하지 않습니다")
+            return 2
+        with GlueEngine() as engine:
+            for univ in univs.values():
+                print(univ.name)
+                try:
+                    codes.append(report(records, univ, {day: build(env, univ, engine).run_day(day)}))
+                except ValueError as e:
+                    print(e)
+                    codes.append(2)
+        return max(*codes, publish(env, univs, records, day))
+
+
+def yesterday():
+    return datetime.now(KST).date() - timedelta(days=1)
 
 
 def main():
@@ -111,6 +121,8 @@ def main():
     push.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
     every = commands.add_parser("daily", help="모든 대학을 수집하고 정제한 뒤 게시한다")
     every.add_argument("--day", type=date.fromisoformat, help="데이터 기준일. 기본값은 어제")
+    timer = commands.add_parser("schedule", help="켜 두면 매일 정해진 시각에 어제 기준으로 daily를 한 번 실행한다")
+    timer.add_argument("--at", type=time.fromisoformat, default=time(2), help="시작할 시각(한국 시간). 기본값은 02:00")
     commands.add_parser("upload", help="로컬에 게시한 결과를 공개 데모의 Neon에 올린다")
     approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
     approve.add_argument("run_id")
@@ -128,7 +140,12 @@ def main():
     if args.command == "publish":
         return publish(env, univs, records, args.day)
     if args.command == "daily":
-        return daily(env, univs, records, args.day or datetime.now(KST).date() - timedelta(days=1))
+        return daily(env, univs, records, args.day or yesterday())
+    if args.command == "schedule":
+        try:
+            every_day(args.at, lambda: daily(env, univs, records, yesterday()))
+        except KeyboardInterrupt:
+            return 130
     univ = univs[args.univ]
     with GlueEngine() as engine:
         runner = build(env, univ, engine)
