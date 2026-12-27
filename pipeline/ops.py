@@ -1,10 +1,12 @@
-"""운영 DB: 실행 기록과 잠금. 준비: uv run python -m pipeline.ops"""
+"""운영 DB: 실행 기록과 잠금. 저장소의 버킷도 함께 준비: uv run python -m pipeline.ops"""
 import secrets
 from contextlib import contextmanager, suppress
 from datetime import timedelta
 from pathlib import Path
 
+import boto3
 import psycopg
+from botocore.config import Config
 from psycopg import sql
 from psycopg.rows import dict_row
 
@@ -13,6 +15,7 @@ from .gate import COUNTS, YEAR_COUNTS
 from .sources import SOURCES
 
 NAME = "pipeline_ops"
+BUCKETS = ("lake-raw", "lake-quarantine", "lake-refined", "lake-pii")
 LOCK_CLASS = 20261       # 다른 용도의 권고 잠금과 겹치지 않게 하는 번호
 
 
@@ -199,7 +202,16 @@ def prepare(admin_login, name, password):
     return result
 
 
+def create_buckets(env):
+    """없는 버킷만 만든다. 수집과 정제의 키로는 만들 수 없어 관리자 키를 쓴다"""
+    client = boto3.client("s3", endpoint_url=f"http://127.0.0.1:{env.get('S3_PORT', '8333')}", region_name="us-east-1", aws_access_key_id=env["S3_ADMIN_ACCESS_KEY"],
+                          aws_secret_access_key=env["S3_ADMIN_SECRET_KEY"], config=Config(s3={"addressing_style": "path"}))
+    for name in set(BUCKETS) - {b["Name"] for b in client.list_buckets()["Buckets"]}:
+        client.create_bucket(Bucket=name)
+
+
 if __name__ == "__main__":
     env = settings.load_env()
     prepare(settings.postgres(env, "SERVICE_PORT", 5434, dbname="postgres", user="postgres", password=env["SERVICE_ADMIN_PASSWORD"]), NAME, env["OPS_PASSWORD"])
-    print("운영 DB를 준비했습니다.")
+    create_buckets(env)
+    print("운영 DB와 저장소의 버킷을 준비했습니다.")

@@ -1,8 +1,10 @@
 """가상의 기존 취업관리 시스템(career 폴더, Laravel)의 DB를 만들고 데이터를 넣는다. 실행: uv run python -m generator.career --set CLEAN"""
 import argparse
+import csv
 import os
 import subprocess
-from datetime import date
+import tempfile
+from datetime import date, datetime
 from pathlib import Path
 
 from psycopg import sql
@@ -30,18 +32,33 @@ def create_databases(env, *names):
                 con.execute(sql.SQL("create database {} owner career").format(sql.Identifier(name)))
 
 
+def one_per_year(path, encoding):
+    """생성기가 일부러 넣은 중복을 뺀 행. 고친 시스템처럼 학생과 조사연도마다 가장 늦게 고친 것을, 같으면 번호가 작은 것을 남긴다"""
+    with open(path, encoding=encoding, newline="") as f:
+        head, *rows = csv.reader(f)
+    number, student, year, updated = (head.index(c) for c in ("record_id", "student_no", "survey_year", "updated_at"))
+    kept = {}
+    for r in sorted(rows, key=lambda r: (datetime.fromisoformat(r[updated]), -int(r[number]))):
+        kept[r[student], r[year]] = r
+    return [head, *sorted(kept.values(), key=lambda r: int(r[number]))]
+
+
 def fill(env, folder, day=None, **database):
     """표를 만들고 두 대학의 취업 정보와 API 토큰을 넣는다"""
     artisan("migrate", "--force", **database)
-    for univ in UNIVERSITIES:
-        artisan("career:load", univ, (folder / univ / "employment" / (day.isoformat() if day else "") / "employment.csv").resolve(), **database)
+    for univ, u in UNIVERSITIES.items():
+        rows = one_per_year(folder / univ / "employment" / (day.isoformat() if day else "") / "employment.csv", u.encoding)
+        with tempfile.NamedTemporaryFile("w", encoding=u.encoding, newline="", suffix=".csv") as f:
+            csv.writer(f, lineterminator="\n").writerows(rows)
+            f.flush()
+            artisan("career:load", univ, f.name, **database)
         artisan("career:token", univ, answer=env[f"CAREER_API_{univ}_PASSWORD"], **database)
 
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m generator.career", description="취업관리 시스템의 DB를 만들고 취업 정보를 채운다. 있던 취업 정보는 지워진다.")
     parser.add_argument("--data", type=Path, default=Path("data"))
-    parser.add_argument("--set", default="CLEAN", choices=("CLEAN", "DAYS"), help="중복이 든 세트는 유일 조건 때문에 넣을 수 없다")
+    parser.add_argument("--set", default="CLEAN", choices=("CLEAN", "S1", "DAYS"))
     parser.add_argument("--day", type=date.fromisoformat, help="DAYS 세트의 기준일. 예: 2026-12-19")
     args = parser.parse_args()
     if (args.set == "DAYS") != bool(args.day):

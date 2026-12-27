@@ -8,6 +8,7 @@ import pytest
 
 from harness import ROWS, employment_csv, put_employment
 from pipeline import settings
+from pipeline.__main__ import build
 from pipeline.career import CareerApi, parse_pages
 from pipeline.sources import SOURCES, SourceRejected
 
@@ -95,6 +96,9 @@ def test_rejected_answer_is_kept(linked, api):
     ([page([{**RECORDS[0], "company_name": ["가"]}, RECORDS[1]])], "양식과 다름"),
     ([page(RECORDS, university="NURI")], "다른 대학"),
     ([PAGES[0], page(RECORDS[1:], university="NURI")], "다른 대학"),
+    ([page(RECORDS[:1], total=True)], "양식과 다름"),
+    ([PAGES[0], page(RECORDS[1:], through=3)], "전체 건수와 다르거나"),     # 넘기는 동안 끝 번호가 바뀜
+    ([page(RECORDS, through=1)], "전체 건수와 다르거나"),                   # 끝 번호보다 뒤의 행
     ([page(RECORDS[:1])], "전체 건수와 다르거나"),                        # 행이 빠짐
     ([PAGES[0], page(RECORDS[1:], total=3)], "전체 건수와 다르거나"),       # 넘기는 동안 전체 건수가 바뀜
     ([PAGES[0]], "전체 건수와 다르거나"),                                  # 도중에 끝남
@@ -105,5 +109,19 @@ def test_broken_pages_are_rejected(pages, detail):
         parse_pages("\n".join(map(json.dumps, pages)).encode(), "GAON")
 
 
+def test_endless_pages_stop_at_the_first_limit(linked, api):
+    """다음 페이지가 끝없이 있다고 답해도 처음 받은 끝 번호에서 멈춘다"""
+    api.answers = [(200, page(RECORDS[:1], n, through=n + 9)) for n in (3, 6, 9, 12, 15, 18)]
+    assert linked.run("EMPLOYMENT", DAY) == "FAILED" and linked.last("EMPLOYMENT")["failure"] == "FILE_REJECTED"
+    assert [path for path, _ in api.seen] == ["/api/employments?", *(f"/api/employments?after={n}&through=12" for n in (3, 6, 9))]
+
+
 def test_each_university_has_its_own_way():
-    assert {u.code: u.employment_source for u in settings.universities().values()} == {"GAON": "api", "NURI": "csv"}
+    """API 토큰은 API를 쓰는 대학에만 필요하다"""
+    univs = settings.universities()
+    env = {k: "x" for k in ("S3_COLLECTOR_ACCESS_KEY", "S3_COLLECTOR_SECRET_KEY", "S3_REFINER_ACCESS_KEY", "S3_REFINER_SECRET_KEY", "ORACLE_READER_PASSWORD",
+                            "LMS_READER_PASSWORD", "OPS_PASSWORD")}
+    assert build(env, univs["NURI"], None).career is None
+    with pytest.raises(KeyError):
+        build(env, univs["GAON"], None)
+    assert build({**env, "CAREER_API_GAON_PASSWORD": "token"}, univs["GAON"], None).career.token == "token"

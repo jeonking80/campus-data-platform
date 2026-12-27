@@ -14,15 +14,16 @@ class CareerApi:
 
     def receive(self):
         """모든 페이지를 받은 그대로, 한 줄에 하나씩 이어 붙인다. 내용은 원본을 남긴 뒤 parse_pages가 검사한다"""
-        pages, after, query = [], 0, {}
+        pages, after, limit = [], 0, None
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
             while True:
-                pages.append(self._page(connection, query))
+                pages.append(self._page(connection, {"after": after, "through": limit} if after else {}))
                 following, through = _next(pages[-1])
-                if following is None or following <= after:
+                limit = limit or through                    # 처음 받은 끝 번호를 바꾸지 않는다
+                if following is None or not after < following < limit:
                     break
-                after, query = following, {"after": following, "through": through}
+                after = following
         except (OSError, http.client.HTTPException) as e:
             raise SourceUnavailable("취업관리 API에 접속할 수 없거나 도중에 끊어짐") from e
         finally:
@@ -55,16 +56,16 @@ def parse_pages(body, univ):
     (table,) = SOURCES["EMPLOYMENT"]
     try:
         pages = [json.loads(line) for line in body.split(b"\n")]
-        owners, totals, following = {p["university"] for p in pages}, {p["total"] for p in pages}, pages[-1]["next"]
+        owners, sizes, following = {p["university"] for p in pages}, [(p["total"], p["through"]) for p in pages], pages[-1]["next"]
         records = [r for p in pages for r in p["rows"]]
         numbers = [r["record_id"] for r in records]
-        right = all(set(r) == set(table.columns) and all(v is None or type(v) in (str, int) for v in r.values()) for r in records) and all(type(n) is int for n in numbers)
+        right = all(set(r) == set(table.columns) and all(v is None or type(v) in (str, int) for v in r.values()) for r in records) and all(type(n) is int for n in (*numbers, *sizes[0]))
     except (ValueError, KeyError, TypeError) as e:
         raise SourceRejected("취업관리 API의 응답 형식이 다름") from e
     if not right:
         raise SourceRejected("취업관리 API의 항목이 양식과 다름")
     if owners != {univ}:
         raise SourceRejected("다른 대학의 자료를 받음. 토큰을 확인해야 함")
-    if following is not None or totals != {len(records)} or any(b <= a for a, b in zip(numbers, numbers[1:])):
+    if following is not None or set(sizes) != {(len(records), sizes[0][1])} or any(b <= a for a, b in zip(numbers, numbers[1:])) or max(numbers, default=0) > sizes[0][1]:
         raise SourceRejected("받은 행이 전체 건수와 다르거나 순서대로가 아님")
     return Extract({table.name: [(i, *(text(r[c]) for c in table.columns)) for i, r in enumerate(records, 1)]})

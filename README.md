@@ -95,7 +95,7 @@ Oracle과 저장소까지 쓰는 전체 흐름은 `tests/local`에 있습니다.
 
 ### 하루치 수집하고 정제하기
 
-원천에 `DAYS` 세트를 넣고 운영 DB를 준비한 뒤 실행합니다. Glue 작업을 한 번 띄워 원천 6개를 차례로 처리합니다.
+원천에 `DAYS` 세트를 넣고 운영 DB와 저장소의 버킷을 준비한 뒤 실행합니다. Glue 작업을 한 번 띄워 원천 6개를 차례로 처리합니다.
 
 ```bash
 uv run python -m generator.load --set DAYS --day 2026-12-19

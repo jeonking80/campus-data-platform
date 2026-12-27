@@ -30,6 +30,8 @@ def universities():
     names = University.__dataclass_fields__        # 매핑과 형식은 검증 단계가 따로 읽는다
     files = [tomllib.loads(p.read_text(encoding="utf-8")) for p in sorted((Path(__file__).parent / "universities").glob("*.toml"))]
     found = [University(**{k: f[k] for k in names}) for f in files]
+    if wrong := [u.code for u in found if u.employment_source not in ("api", "csv")]:
+        raise ValueError(f"employment_source는 api나 csv여야 합니다: {', '.join(wrong)}")
     return {u.code: u for u in found}
 
 

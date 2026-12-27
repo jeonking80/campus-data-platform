@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import spec_check as spec
+from generator.career import one_per_year
 from generator import reference, write
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -307,6 +308,26 @@ def test_manifest(outputs):
     for path in files:
         manifest, body = json.loads(path.read_text(encoding="utf-8")), (path.parent / "employment.csv").read_bytes()
         assert manifest["sha256"] == hashlib.sha256(body).hexdigest() and manifest["rows"] == body.count(b"\n") - 1
+
+
+def test_career_system_gets_one_row_per_student_and_year(outputs):
+    """일부러 넣은 중복은 유일 조건이 있는 취업관리 시스템에 넣을 때 뺀다. 가장 늦게 고친 것이 남는다"""
+    dropped = {}
+    for name in ("CLEAN", "S1", "DAYS"):
+        for path in sorted(outputs[0].glob(f"{name}/*/employment/**/employment.csv")):
+            univ = path.relative_to(outputs[0]).parts[1]
+            rows, (head, *kept) = spec.read_csv(path, spec.ENCODING[univ]), one_per_year(path, spec.ENCODING[univ])
+            groups = {}
+            for r in rows:
+                groups.setdefault((r["student_no"], r["survey_year"]), []).append(r)
+            kept = [{c: v or None for c, v in zip(head, r)} for r in kept]
+            assert {(r["student_no"], r["survey_year"]) for r in kept} == set(groups) and len(kept) == len(groups)
+            for r in kept:
+                same = groups[r["student_no"], r["survey_year"]]
+                assert {c: v or None for c, v in r.items()} in [{c: v or None for c, v in s.items()} for s in same] and r["updated_at"] == max(s["updated_at"] for s in same)
+            if len(rows) > len(kept):
+                dropped[path.relative_to(outputs[0]).parent.as_posix()] = len(rows) - len(kept)
+    assert dropped == {"S1/GAON/employment": 2, "S1/NURI/employment": 1, **{f"DAYS/{u}/employment/2026-12-{d}": 1 for u in UNIVS for d in (19, 20)}}
 
 
 def test_does_not_delete_other_folders(tmp_path):
