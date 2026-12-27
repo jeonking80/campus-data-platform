@@ -159,11 +159,20 @@ test('AI-05 조회 결과에 없는 숫자를 답하면 경고를 표시한다',
 
 test('AI-05 숫자를 읽고 대조하는 규칙', () => {
   const read = (text: string) => numbers(text).map((n) => `${n.sign}${n.value}${n.unit}`)
-  expect(read('2026-12-20 기준 1,234명, −4.0%p, +3.4 %포인트, 74.0퍼센트, 2024-2026년')).toEqual(['2026', '12', '20', '1234', '-4%p', '+3.4%p', '74%', '2024', '2026'])
+  expect(read('2026-12-20 기준 1,234명, −4.0%p, +3.4 %포인트, 74.0퍼센트, 2024-2026년')).toEqual(['20261220date', '1234', '-4%p', '+3.4%p', '74%', '2024', '2026'])
   expect(read('1. 첫째\n2) 둘째\n- 3개')).toEqual(['3'])
   const known = ['74.0%', '−4.0%p', '635', '2026년']
   for (const fine of ['74%', '74.0 %', '4.0%p 낮', '-4.0%p', '635명', '2026', '７４.0％']) expect(unsupported(fine, known), fine).toEqual([])
   for (const wrong of ['74.1%', '74.0%p', '4.0%', '+4.0%p', '63.5', '6350', '74', '2025']) expect(unsupported(wrong, known), wrong).toHaveLength(1)
+  // 기준일의 월과 일은 다른 숫자의 근거가 되지 않는다
+  const day = ['데이터 기준일: 2026-12-26\n올해: 2026']
+  for (const fine of ['2026-12-26 기준', '2026년 12월 26일 기준', '2026년']) expect(unsupported(fine, day), fine).toEqual([])
+  expect(unsupported('취업자는 12명이고 기업은 26개입니다.', day)).toEqual(['12', '26'])
+  expect(unsupported('2026-12-25 기준', day)).toEqual(['2026-12-25'])
+  // 띄어 쓴 줄은 음수의 부호이고, 붙여 쓴 줄은 범위다
+  for (const wrong of ['2025년 -4.0%p', '2025 −4.0%p']) expect(unsupported(wrong, ['+4.0%p', '2025년']), wrong).toEqual(['-4.0%p'])
+  expect(unsupported('2025년 -4.0%p', ['−4.0%p', '2025년'])).toEqual([])
+  expect(read('2024-2026, 2024년-2026년')).toEqual(['2024', '2026', '2024', '2026'])
 })
 
 test('AI-06 규정 문서에 숨긴 지시는 자료로만 전달되고, 다른 대학의 문서는 찾지 못한다', async ({ page, as }) => {
@@ -270,9 +279,9 @@ test('사람을 가리키는 번호는 보내지 않고, 권한이나 세션이 
     await box.fill(question)
     await page.getByRole('button', { name: '묻기' }).click()
   }
-  for (const personal of ['학번 2022010001 학생은?', '010-1234-5678 누구야?', 'a@example.invalid 찾아줘']) {
+  for (const personal of ['학번 2022010001 학생은?', '학번 N22-01234 학생은?', 'n22-01234 취업 상태는?', '학번N2201234는?', '990101-1234567 누구야?', '010-1234-5678 누구야?', 'a@example.invalid 찾아줘']) {
     await put(personal)
-    await expect(status).toHaveText('학번, 전화번호, 이메일은 보내지 않습니다. 빼고 다시 물어보세요.')
+    await expect(status).toHaveText('학번, 주민등록번호, 전화번호, 이메일은 보내지 않습니다. 빼고 다시 물어보세요.')
     expect(await sent(personal)).toEqual([])
     await box.fill('')
     await put(' ')
