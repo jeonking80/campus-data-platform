@@ -193,7 +193,7 @@ flowchart LR
 |---|---|---|
 | SeaweedFS | S3 | S3 API로 읽고 쓰는 코드가 동작함 |
 | Glue 로컬 이미지 | Glue Job | 같은 PySpark 스크립트가 로컬에서 동작함 |
-| DuckDB | Athena | SQL의 결과. 두 제품의 완전한 호환은 보장하지 않음 |
+| DuckDB | 게시할 지표는 그대로 DuckDB, 사람이 조회할 때는 Athena | Athena 표의 열이 실제 정제 결과와 같음. Athena는 결과를 저장소에 남겨 숨기기 전의 지표를 계산할 수 없음 ([구성안](06_cloud-design.md)) |
 | 로컬 예약 실행 | EventBridge Scheduler | 실행 순서와 재시도 규칙 |
 | Docker Compose | ECS Fargate | 같은 컨테이너 이미지. 작업 정의는 Terraform으로 작성 |
 | Terraform 코드 | 위 자원 전체 | 문법 검사와 모의 테스트까지. **실제 생성은 하지 않음** |

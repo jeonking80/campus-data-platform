@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-**1단계(데이터 핵심)**, **2단계(첫 공개)**, **3단계(로그인과 권한)**, **4단계(산학협력)**, **5단계(Laravel 취업관리)** 를 마쳤습니다. 다음은 6단계(클라우드 설계)입니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다. 대학별 로그인 서버로 로그인해 권한에 맞는 학생만 보고, 산학협력 실적 엑셀을 올려 목표와 실적을 비교할 수 있습니다.
+**1단계(데이터 핵심)**, **2단계(첫 공개)**, **3단계(로그인과 권한)**, **4단계(산학협력)**, **5단계(Laravel 취업관리)** 를 마쳤습니다. 지금은 6단계(클라우드 설계)를 진행하고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다. 대학별 로그인 서버로 로그인해 권한에 맞는 학생만 보고, 산학협력 실적 엑셀을 올려 목표와 실적을 비교할 수 있습니다.
 
 **공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 첫 화면이 2초쯤 걸립니다)
 
@@ -18,7 +18,8 @@
 | [시험 목록](docs/03_test-scenarios.md) | 단계별 시험과 기대 결과 |
 | [취업관리 시스템 분석](docs/04_career-analysis.md) | 가상의 기존 시스템의 구조와 문제점, 고치는 순서 |
 | [취업관리 시스템 API](docs/05_career-api.md) | 요청과 응답, 토큰, 수집기의 처리 |
-| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md) | 실행한 시험과 실측값 |
+| [클라우드 구성안](docs/06_cloud-design.md) | AWS로 옮길 때의 구성과 이유, 바꿔야 할 코드 |
+| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md), [6단계 결과](docs/results/phase-6.md) | 실행한 시험과 실측값 |
 
 ## 로컬 실행
 
@@ -129,6 +130,12 @@ uv run python -m pipeline approve 실행번호 --by 이름 --reason "확인한 �
 
 ```bash
 uv run python -m pipeline reprocess --univ GAON --from 2026-12-19
+```
+
+수집부터 아래의 게시까지 두 대학을 한 번에 처리하려면 `daily`를 씁니다. 기준일을 적지 않으면 어제입니다.
+
+```bash
+uv run python -m pipeline daily --day 2026-12-19
 ```
 
 ### 서비스 DB에 게시하기
@@ -311,6 +318,32 @@ cd career && vendor/bin/phpunit
 
 ```bash
 uv run pytest tests/local/test_career.py
+```
+
+### 클라우드 구성안과 컨테이너 이미지
+
+구성안은 [Terraform](https://developer.hashicorp.com/terraform/install) 1.17로 검사합니다. AWS 계정이 필요 없고 자원을 만들지 않습니다.
+
+```bash
+terraform -chdir=infra init -backend=false
+```
+
+```bash
+terraform -chdir=infra test
+```
+
+이미지를 만들고 시험합니다.
+
+```bash
+docker build -t campus-web web
+```
+
+```bash
+docker build -t campus-pipeline -f pipeline/Dockerfile .
+```
+
+```bash
+uv run --no-group spark pytest tests/images
 ```
 
 ### 비밀번호 다시 만들기

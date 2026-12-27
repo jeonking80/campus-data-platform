@@ -1,5 +1,6 @@
 """수집, 검증, 정제, 게시를 실행한다.
   uv run python -m pipeline run --univ GAON --day 2026-12-23
+  uv run python -m pipeline daily
   uv run python -m pipeline reprocess --univ GAON --from 2026-12-20
   uv run python -m pipeline publish --day 2026-12-23
   uv run python -m pipeline upload
@@ -7,7 +8,7 @@
 """
 import argparse
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import boto3
 import pyarrow.fs
@@ -69,6 +70,31 @@ def upload(env, univs):
     return 0
 
 
+def report(records, univ, days):
+    """기준일과 원천마다 결과를 보여 준다. 모두 승인됐으면 0"""
+    for day, results in days.items():
+        print(f"[{day}]")
+        for source, result in results.items():
+            last = records.last(univ.id, source, day)
+            print(f"{source:12} {result:12} {last and (last['blocked_reason'] or last['failure_detail']) or ''}  {last['run_id'] if last and result == 'BLOCKED' else ''}".rstrip())
+    # 산학협력이 거부돼도 게시는 막지 않지만(8장), 사람이 확인해야 하므로 종료 코드는 1이다
+    return int(any(r in ("BLOCKED", "FAILED", "LOCKED", "NOT_STARTED") for results in days.values() for r in results.values()))
+
+
+def daily(env, univs, records, day):
+    """모든 대학의 하루치를 수집하고 정제한 뒤 게시한다. 한 대학이 실패해도 나머지는 계속한다. 실패한 대학은 게시가 직전 결과를 유지한다"""
+    codes = []
+    with GlueEngine() as engine:
+        for univ in univs.values():
+            print(univ.name)
+            try:
+                codes.append(report(records, univ, {day: build(env, univ, engine).run_day(day)}))
+            except ValueError as e:
+                print(e)
+                codes.append(2)
+    return max(*codes, publish(env, univs, records, day))
+
+
 def main():
     univs = settings.universities()
     parser = argparse.ArgumentParser(prog="python -m pipeline")
@@ -83,6 +109,8 @@ def main():
     again.add_argument("--from", dest="start", type=date.fromisoformat, required=True, help="다시 정제할 첫 기준일")
     push = commands.add_parser("publish", help="승인된 결과로 모든 대학의 서비스 DB를 새 기준일로 바꾼다")
     push.add_argument("--day", type=date.fromisoformat, required=True, help="데이터 기준일")
+    every = commands.add_parser("daily", help="모든 대학을 수집하고 정제한 뒤 게시한다")
+    every.add_argument("--day", type=date.fromisoformat, help="데이터 기준일. 기본값은 어제")
     commands.add_parser("upload", help="로컬에 게시한 결과를 공개 데모의 Neon에 올린다")
     approve = commands.add_parser("approve", help="기준을 넘어 중단된 실행을 승인한다")
     approve.add_argument("run_id")
@@ -99,6 +127,8 @@ def main():
         return 0
     if args.command == "publish":
         return publish(env, univs, records, args.day)
+    if args.command == "daily":
+        return daily(env, univs, records, args.day or datetime.now(KST).date() - timedelta(days=1))
     univ = univs[args.univ]
     with GlueEngine() as engine:
         runner = build(env, univ, engine)
@@ -107,15 +137,10 @@ def main():
         except ValueError as e:
             print(e)
             return 2
-    for day, results in days.items():
-        print(f"[{day}]")
-        for source, result in results.items():
-            last = records.last(univ.id, source, day)
-            print(f"{source:12} {result:12} {last and (last['blocked_reason'] or last['failure_detail']) or ''}  {last['run_id'] if last and result == 'BLOCKED' else ''}".rstrip())
+    code = report(records, univ, days)
     if args.command == "reprocess" and runner.unfinished():
         print("도중에 멈췄습니다. 고치거나 승인한 뒤 같은 명령을 다시 실행하세요.")
-    # 산학협력이 거부돼도 게시는 막지 않지만(8장), 사람이 확인해야 하므로 종료 코드는 1이다
-    return int(any(r in ("BLOCKED", "FAILED", "LOCKED", "NOT_STARTED") for results in days.values() for r in results.values()))
+    return code
 
 
 if __name__ == "__main__":

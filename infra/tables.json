@@ -1,0 +1,18 @@
+{
+  "advisor_assignment": [["student_key", "string"], ["professor_key", "string"], ["started_on", "date"], ["ended_on", "date"]],
+  "company": [["company_key", "string"], ["name", "string"], ["sido_code", "string"], ["agreement_from", "date"], ["agreement_to", "date"]],
+  "company_activity": [["company_key", "string"], ["held_on", "date"], ["activity_type", "string"], ["content", "string"]],
+  "course": [["course_code", "string"], ["name", "string"], ["credits", "decimal(3,1)"]],
+  "department": [["department_key", "string"], ["name", "string"], ["college", "string"], ["admission_quota", "bigint"]],
+  "employment": [["record_id", "bigint"], ["student_key", "string"], ["survey_year", "bigint"], ["outcome_code", "string"], ["company_name", "string"], ["work_sido_code", "string"], ["employed_on", "date"], ["updated_at", "timestamp"]],
+  "grade": [["grade_id", "bigint"], ["student_key", "string"], ["course_code", "string"], ["year", "bigint"], ["term", "string"], ["raw_score", "decimal(5,2)"], ["letter_grade", "string"], ["updated_at", "timestamp"], ["is_passed", "boolean"]],
+  "graduate_outcome": [["student_key", "string"], ["graduation_year", "int"], ["department_key", "string"], ["outcome_code", "string"], ["company_name", "string"], ["work_sido_code", "string"], ["employed_on", "date"]],
+  "internship": [["internship_id", "string"], ["student_key", "string"], ["company_key", "string"], ["year", "bigint"], ["started_on", "date"], ["ended_on", "date"], ["status_code", "string"], ["is_standard", "boolean"]],
+  "kpi_target": [["year", "bigint"], ["metric_code", "string"], ["formula_version", "bigint"], ["target_value", "decimal(14,2)"], ["base_year", "bigint"], ["base_value", "decimal(14,2)"]],
+  "lms_course": [["course_id", "bigint"], ["name", "string"]],
+  "lms_enrollment": [["enrollment_id", "bigint"], ["student_key", "string"], ["course_id", "bigint"], ["enrolled_on", "date"], ["status_code", "string"], ["progress_pct", "decimal(5,2)"], ["completed_at", "timestamp"], ["updated_at", "timestamp"]],
+  "professor": [["professor_key", "string"], ["department_key", "string"], ["is_active", "boolean"]],
+  "program": [["program_id", "bigint"], ["name", "string"], ["year", "bigint"]],
+  "program_participation": [["participation_id", "bigint"], ["student_key", "string"], ["program_id", "bigint"], ["status_code", "string"], ["updated_at", "timestamp"]],
+  "student": [["student_key", "string"], ["department_key", "string"], ["status_code", "string"], ["grade_level", "bigint"], ["admission_year", "bigint"], ["graduated_on", "date"], ["is_foreign", "boolean"], ["updated_at", "timestamp"]]
+}

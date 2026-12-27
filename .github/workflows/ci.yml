@@ -147,6 +147,41 @@ jobs:
         working-directory: career
         env: {DB_PORT: "5432", DB_USERNAME: postgres, DB_PASSWORD: ci-only}
 
+  infra:
+    name: 클라우드 구성안 시험 (Terraform 모의 시험)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:                                # AWS 로그인 정보가 없다. 자원을 만들지 않는다
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Terraform 1.17.3 받기
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/terraform.zip" https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
+          echo "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510  $RUNNER_TEMP/terraform.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terraform.zip" terraform -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: terraform fmt -check -recursive
+        working-directory: infra
+      - run: terraform init -backend=false -lockfile=readonly
+        working-directory: infra
+      - run: terraform validate
+        working-directory: infra
+      - run: terraform test
+        working-directory: infra
+
+  images:
+    name: 컨테이너 이미지 시험
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.11.32"}
+      - run: docker build -t campus-web web
+      - run: docker build -t campus-pipeline -f pipeline/Dockerfile .
+      - run: uv run --locked --no-group spark pytest tests/images
+
   service-db:
     name: 서비스 DB 구조 시험 (PostgreSQL ${{ matrix.version }})
     runs-on: ubuntu-24.04

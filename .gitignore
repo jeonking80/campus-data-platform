@@ -14,3 +14,7 @@ next-env.d.ts
 web/.env*.local
 web/test-results/
 web/playwright-report/
+# Terraform
+.terraform/
+*.tfstate*
+*.tfvars

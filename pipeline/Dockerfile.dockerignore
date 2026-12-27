@@ -1,0 +1,7 @@
+# 필요한 것만 담는다. .env와 .local은 이미지에 들어가지 않는다
+*
+!pyproject.toml
+!uv.lock
+!pipeline
+!service_db/schema.sql
+**/__pycache__

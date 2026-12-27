@@ -1,0 +1,7 @@
+# 필요한 것만 담는다. .env.local과 시험 파일은 이미지에 들어가지 않는다
+*
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!src
