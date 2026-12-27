@@ -70,6 +70,7 @@ const INDUSTRY = '200 이 화면은 사업단 담당자와 대학 관리자만'
 /** 주소마다 로그인하지 않은 사람, 학생, 교수, 취업지원, 사업단, 대학 관리자, 플랫폼 관리자, 데이터 운영자가 받는 답 */
 const ROUTES: Record<string, string[]> = {
   '/': Array(8).fill('307 /dashboard'),
+  '/health': Array(8).fill('200 ok'),
   '/login': Array(8).fill('200'),
   '/login/sso': Array(8).fill(SSO),
   '/login/callback': Array(8).fill(SSO),
