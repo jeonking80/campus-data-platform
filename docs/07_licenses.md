@@ -13,6 +13,7 @@
 |---|---|---|
 | LGPL-3.0 | psycopg, npm의 `@img/sharp-libvips-*`(Next.js가 고르는 이미지 처리) | 고치지 않고 라이브러리로만 사용 |
 | MPL-2.0 | `axe-core`(접근성 시험), Terraform의 AWS 공급자 | 고치지 않고 시험에만 사용 |
+| Amazon Software License 1.0 | AWS의 Glue 이미지 | 로컬에서 정제 작업을 개발하고 시험하는 데만 사용. 고치거나 배포하지 않음 |
 | BUSL-1.1 | Terraform | 구성안 검사에만 사용. HashiCorp와 경쟁하는 서비스를 만들지 않음 |
 | GPL이 함께 적힌 것 | Composer의 `nette/*` | 셋 가운데 BSD-3-Clause를 고름 |
 | Oracle Free Use Terms | Oracle Database Free | 로컬 개발과 시연에만 사용. 외부에 공개하지 않음 |

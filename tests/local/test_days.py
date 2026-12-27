@@ -8,7 +8,8 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
+from itertools import count
 
 import psycopg
 import pyarrow.dataset as ds
@@ -39,9 +40,10 @@ class School:
             con.execute("delete from pipeline_run where university_id = %s", (self.univ.id,))
         self.con = lake.connect(f"127.0.0.1:{S3_PORT}", ENV["S3_AGGREGATOR_ACCESS_KEY"], ENV["S3_AGGREGATOR_SECRET_KEY"])
         self.processor = Processor(self.univ, ops_db, self.engine, filesystem, self.prefix)
+        ticks = count()          # 시계가 멈춰 있으면 같은 날의 두 실행이 시작 시각까지 같아 순서를 알 수 없다
         haksa = Oracle(**load.haksa_login(ENV, self.name), schema=f"{self.name}_HAKSA")
         self.runner = Runner(self.univ, ops_db, Storage(self.prefix), haksa, Postgres(load.lms_login(ENV, self.name), self.name.lower()), inbox,
-                             self.processor, self.processor.known, Clock(now=lambda: collected_at(self.today).replace(tzinfo=KST)))
+                             self.processor, self.processor.known, Clock(now=lambda: (collected_at(self.today) + timedelta(milliseconds=next(ticks))).replace(tzinfo=KST)))
 
     def start(self):
         load.load(self.data, self.univ.code, ENV, DAYS[0], self.inbox, self.name)
