@@ -41,6 +41,16 @@
 
 Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하지 않았습니다.
 
+저장소를 받아 그 폴더에서 실행합니다.
+
+```bash
+git clone https://github.com/jeonking80/campus-data-platform.git
+```
+
+```bash
+cd campus-data-platform
+```
+
 **1. 비밀번호 만들기** (처음 한 번). 이 PC에서만 쓸 비밀번호와 접근 키를 만듭니다. 저장소에는 올라가지 않습니다. 이미 만들었다면 새로 생긴 항목만 더하고, 저장소를 다시 시작해야 하면 알려 줍니다.
 
 ```bash
@@ -69,6 +79,74 @@ uv run pytest tests/local
 
 ```bash
 docker compose down
+```
+
+### 시나리오 1을 화면에서 보기
+
+오류 5건이 섞여 들어와도 취업률이 그대로인지 확인합니다. '로컬 실행'의 3번까지 마친 뒤 차례로 실행합니다. Node.js 22 이상이 필요하고 PHP는 필요 없습니다.
+
+가온대의 취업 정보를 파일로 받도록 바꿉니다. 평소에 쓰는 취업관리 시스템은 이미 고쳐서 중복을 저장하지 않으므로, 중복이 섞인 상황은 파일로만 볼 수 있습니다.
+
+```bash
+sed -i.bak 's/employment_source = "api"/employment_source = "csv"/' pipeline/universities/gaon.toml
+```
+
+데이터를 만들어 원천에 넣고, 운영 DB와 서비스 DB를 준비합니다.
+
+```bash
+uv run python -m generator
+```
+
+```bash
+uv run python -m generator.load --set S1
+```
+
+```bash
+uv run python -m pipeline.ops
+```
+
+```bash
+uv run python -m pipeline.service_db
+```
+
+두 대학을 수집하고 정제해 게시한 뒤, 체험 로그인에 쓸 계정을 만듭니다.
+
+```bash
+uv run python -m pipeline daily --day 2026-12-23
+```
+
+```bash
+uv run python -m pipeline.service_db --demo
+```
+
+화면을 켭니다.
+
+```bash
+npm --prefix web ci
+```
+
+```bash
+npm --prefix web run dev
+```
+
+http://localhost:3000 에서 플랫폼의 데이터 운영자로 들어가 '데이터 운영'을 엽니다. 취업 등록의 올해 조사연도에 `입력 1,205 = 적재 1,200 + 격리 5`와 격리한 사유가 나옵니다. 다른 터미널에서 같은 기준일을 한 번 더 처리해 게시해도 건수와 취업률이 같습니다.
+
+```bash
+uv run python -m pipeline reprocess --univ GAON --from 2026-12-23
+```
+
+```bash
+uv run python -m pipeline reprocess --univ NURI --from 2026-12-23
+```
+
+```bash
+uv run python -m pipeline publish --day 2026-12-23
+```
+
+끝나면 가온대의 설정을 되돌립니다.
+
+```bash
+mv pipeline/universities/gaon.toml.bak pipeline/universities/gaon.toml
 ```
 
 ### 가상 데이터 만들기
