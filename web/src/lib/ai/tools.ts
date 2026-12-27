@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg'
-import { metrics, type Metrics, type Release } from '../dashboard'
+import { metrics, type Release } from '../dashboard'
 import { achievement, ALL, growth, LEVELS, period, progress, target } from '../industry'
-import { amount, difference, METRICS, type MetricCode, PERIOD, type Row, STATUS } from '../metrics'
+import { amount, difference, METRICS, type MetricCode, type Metrics, PERIOD, type Row, STATUS } from '../metrics'
 
 /** 조회한 것 한 줄. AI에 보내는 것과 화면에 보이는 것이 같다. 비공개 값은 숨겼다는 것만 적는다 */
 export type Line = { [name: string]: string | true }

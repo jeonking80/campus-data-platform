@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react'
 import type { Metadata } from 'next'
 import { Emblem } from '@/components/icons'
 import { providers } from '@/lib/db'
@@ -18,60 +19,71 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   const choices = ssoEnabled() ? await providers() : []
   const message = ERRORS[(await searchParams).error ?? '']
   return (
-    <main className="login">
-      <div className="portal">
-        <div className="portal-head">
-          <Emblem size={52} />
+    <main className="grid min-h-dvh place-items-center px-4 py-8">
+      <div className="w-full max-w-[960px]">
+        <div className="mb-6 flex items-center gap-3">
+          <Emblem size={40} />
           <div>
             <h1>대학 성과 데이터 플랫폼</h1>
-            <p>학사, LMS, 취업, 산학협력 데이터를 매일 모아 검증하고 성과를 집계합니다.</p>
+            <p className="notice text-[13px] text-muted">대학, 학생, 취업 정보는 모두 프로그램으로 만든 가상 데이터입니다. 공식 통계가 아닙니다.</p>
           </div>
         </div>
-        <div className="portal-body">
-          <p className="notice">대학, 학생, 취업 정보는 모두 프로그램으로 만든 가상 데이터입니다. 공식 통계가 아닙니다.</p>
-          {message && (
-            <p className="alert" role="alert">
-              {message}
-            </p>
-          )}
-          {choices.length > 0 && (
-            <section aria-labelledby="sso">
-              <h2 id="sso">소속 대학의 계정으로 로그인</h2>
-              <div className="choices">
-                {choices.map(({ issuer, university_name }) => (
-                  // 다른 서버로 보내는 주소라 미리 읽지 않는 일반 링크를 쓴다
-                  <a key={issuer} href={`/login/sso?issuer=${encodeURIComponent(issuer)}`}>
-                    {university_name ?? '플랫폼 운영'}
-                  </a>
-                ))}
-              </div>
-            </section>
-          )}
-          {groups.length > 0 && (
-            <form action={demoLogin}>
-              <h2>체험할 역할을 고르세요</h2>
-              <div className="choices">
-                {groups.map(({ university, accounts }) => (
-                  <fieldset key={university}>
-                    <legend>{university}</legend>
+        {message && (
+          <p className="alert mb-4" role="alert">
+            {message}
+          </p>
+        )}
+        {choices.length > 0 && (
+          <section className="mb-6" aria-labelledby="sso">
+            <h2 id="sso" className="mb-2.5">
+              소속 대학의 계정으로 로그인
+            </h2>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {choices.map(({ issuer, university_name }) => (
+                // 다른 서버로 보내는 주소라 미리 읽지 않는 일반 링크를 쓴다
+                <a key={issuer} className="button min-h-11" href={`/login/sso?issuer=${encodeURIComponent(issuer)}`}>
+                  {university_name ?? '플랫폼 운영'}
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+        {groups.length > 0 && (
+          <form action={demoLogin}>
+            <h2 className="mb-2.5">체험할 역할을 고르세요</h2>
+            <div className="choices grid items-start gap-3.5 md:grid-cols-3">
+              {groups.map(({ university, accounts }) => (
+                <fieldset key={university} className="card overflow-hidden p-0!">
+                  <legend className="float-left w-full border-b border-line px-4 py-2.5 font-semibold">{university}</legend>
+                  <div className="clear-both divide-y divide-line">
                     {accounts.map((a) => (
                       // 설명을 단추 안에 넣으면 단추의 이름이 길어진다. 누르는 곳은 CSS가 칸 전체로 넓힌다
-                      <div key={a.id} className="role-item">
-                        <button type="submit" name="account" value={a.id} aria-label={`${university} ${a.role}`} aria-describedby={`${a.id}-work`}>
-                          <strong>{a.role}</strong>
-                        </button>
-                        <span className="role-desc" id={`${a.id}-work`}>
-                          {a.work}
-                        </span>
+                      <div key={a.id} className="group relative flex items-center gap-2 px-4 py-2.5 transition-colors hover:bg-sunken">
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="submit"
+                            className="block text-left font-semibold after:absolute after:inset-0 focus-visible:outline-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-brand"
+                            name="account"
+                            value={a.id}
+                            aria-label={`${university} ${a.role}`}
+                            aria-describedby={`${a.id}-work`}
+                          >
+                            {a.role}
+                          </button>
+                          <span className="block text-xs text-muted" id={`${a.id}-work`}>
+                            {a.work}
+                          </span>
+                        </div>
+                        <ChevronRight className="flex-none text-muted" size={16} aria-hidden="true" />
                       </div>
                     ))}
-                  </fieldset>
-                ))}
-              </div>
-            </form>
-          )}
-          {!choices.length && !groups.length && <p className="alert">로그인할 방법이 아직 설정되지 않았습니다.</p>}
-        </div>
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          </form>
+        )}
+        {!choices.length && !groups.length && <p className="alert">로그인할 방법이 아직 설정되지 않았습니다.</p>}
       </div>
     </main>
   )

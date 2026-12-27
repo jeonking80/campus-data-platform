@@ -43,7 +43,7 @@ test('화면에 있는 체험 계정은 모두 DB에 있다', async ({ page }) =
       await expect(page.locator('.account')).toContainText(name)
       continue
     }
-    const [url, shown] = { '플랫폼 데이터 운영자': ['/operations', '게시 상태 표'], '플랫폼 플랫폼 관리자': ['/admin/universities', '등록한 대학 표'] }[name ?? ''] ?? ['/dashboard', '']
+    const [url, shown] = { '플랫폼 데이터 운영자': ['/operations', '원천별 상태 표'], '플랫폼 플랫폼 관리자': ['/admin/universities', '등록한 대학 표'] }[name ?? ''] ?? ['/dashboard', '']
     await expect(page).toHaveURL(url as string)
     await expect(page.locator('.account')).toContainText((name ?? '').replace(/^플랫폼 /, ''))
     await expect(shown ? page.getByRole('region', { name: shown }) : page.getByRole('article', { name: '취업률', exact: true })).toContainText(shown ? '누리대학교' : name?.endsWith(' 교수') ? /%|비공개/ : '%')
@@ -158,7 +158,7 @@ for (const [path, user] of PAGES)
       for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 844 })
         await as(user, path.replace('ID', String((await sql(`select user_id from svc.user_account where issuer = $1 and subject = 'CAREER_STAFF'`, [REAL_ADMIN.issuer]))[0].user_id)))
-        await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+        await page.locator('details, [role=tabpanel]').evaluateAll((all) => all.forEach((d) => (d.setAttribute('open', ''), d.removeAttribute('hidden'))))
         expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => [v.id, v.impact, v.nodes.map((n) => n.html)]), `${width}`).toEqual([])
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}`).toBe(width)
       }

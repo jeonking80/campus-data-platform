@@ -18,7 +18,7 @@ async function read(page: Page) {
     const metric = /^\/industry\/\w+/.exec(path)?.[0]
     if (metric && [...seen.keys()].some((p) => p.startsWith(`${metric}?`))) continue
     await open(page, new URL(path, page.url()).href)
-    await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+    await page.locator('details, [role=tabpanel]').evaluateAll((all) => all.forEach((d) => (d.setAttribute('open', ''), d.removeAttribute('hidden'))))
     seen.set(path, await page.locator('body').innerText())
     const links = await page.locator('a[href^="/"], a[href^="?"]').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).pathname + (a as HTMLAnchorElement).search))
     const picks = await page.locator('select').evaluateAll((all) => all.flatMap((s) => [...(s as HTMLSelectElement).options].map((o) => `${location.pathname}?${(s as HTMLSelectElement).name}=${o.value}`)))
@@ -44,7 +44,7 @@ for (const name of ACCOUNTS.filter((a) => a !== '플랫폼 플랫폼 관리자')
 
 /** 화면의 글자. 접어 둔 것도 편다 */
 const text = async (page: Page) => {
-  await page.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+  await page.locator('details, [role=tabpanel]').evaluateAll((all) => all.forEach((d) => (d.setAttribute('open', ''), d.removeAttribute('hidden'))))
   return page.locator('main').innerText()
 }
 
@@ -155,7 +155,7 @@ test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 
   await open(page, '/operations')
   await page.waitForLoadState('networkidle')
   const received = (await Promise.all(bodies)).join()
-  expect(received).toContain('격리 사유')
+  expect(received).toContain('원천별 상태')
   for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup']) expect(received.includes(secret), secret).toBe(false)
   for (const path of ['/dashboard', '/operations', '/students', '/ai', '/admin']) {
     const answer = await request.get(path, { maxRedirects: 0 })

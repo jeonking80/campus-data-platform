@@ -18,6 +18,7 @@ export type Progress = Row & {
 }
 
 export const LEVELS = { AT_RISK: '미달 주의', IN_PROGRESS: '진행', ACHIEVED: '달성' }
+export const LEVEL_TONE = { AT_RISK: 'crit', IN_PROGRESS: 'info', ACHIEVED: 'good' } as const
 
 type Origin = { sources: string[]; formula: string }
 const JOBS = ['HAKSA', 'EMPLOYMENT']
@@ -70,6 +71,14 @@ export function achievement(row: Progress): string | null {
 
 export function target(code: MetricCode, row: Progress): string {
   return row.target_value === null ? '–' : amount(code, row.target_value)
+}
+
+/** 목표까지 남은 양. 넘었으면 넘은 양 */
+export function remaining(code: MetricCode, row: Progress): string | null {
+  if (row.achievement_status !== 'OK') return null
+  const gap = Number(row.value) - Number(row.target_value)
+  const text = difference(code, String(Math.abs(gap))).replace('+', '')
+  return gap >= 0 ? `${text} 초과` : `${text} 부족`
 }
 
 /** 기준연도 대비 증가율. 비율은 오해하기 쉬워 차이를 함께 적는다 */

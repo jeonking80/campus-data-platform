@@ -258,7 +258,8 @@ for (const [role, account] of Object.entries({ STUDENT, ...VIEWERS }) as [Viewer
       await link.click()
     }
     await expect(page).toHaveURL(`/students/${key}`)
-    await expect(page.locator('h1')).toHaveText(`${name} ${no}`) // ROL-06
+    await expect(page.locator('h1')).toHaveText(name) // ROL-06
+    await expect(page.locator('main')).toContainText(`학번${no}`)
     expect(await page.evaluate(() => 'hacked' in window)).toBe(false)
     await page.waitForLoadState('networkidle')
     expect(await logs(user.id)).toEqual([{ university_id: 1, role, student_key: key, resource: 'STUDENT_DETAIL' }])
@@ -341,7 +342,7 @@ test('ROL-01 요청에 다른 대학이나 역할을 적어도 세션의 것만 
     const token = await login(CAREER)
     const answer = await as(request, null, `${path}?${query}`, { headers: { ...headers, cookie: `session=${token}; university_id=2; role=UNIV_ADMIN` } })
     const text = await answer.text()
-    expect(text.replaceAll('<!-- -->', '')).toContain('가온대학교 취업지원 담당자')
+    expect(text.replace(/<[^>]+>/g, '')).toContain('가온대학교 취업지원 담당자')
     expect(text).not.toContain('누리대학교')
     expect(nuri.filter((s) => text.includes(s.no) || text.includes(s.key))).toEqual([])
   }

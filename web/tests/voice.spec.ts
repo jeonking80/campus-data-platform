@@ -95,7 +95,7 @@ test('VOI-01 말한 질문 10개가 화면에 적히고, 묻기를 누르기 전
   for (const [i, question] of QUESTIONS.entries()) {
     await script(question, [{ content: `${i + 1}번째 답입니다.` }])
     const requests: string[] = []
-    const watch = (r: { method: () => string; url: () => string }) => requests.push(`${r.method()} ${r.url()}`)
+    const watch = (r: { method: () => string; url: () => string }) => /\/_next\/static\/media\/.+\.woff2$/.test(r.url()) || requests.push(`${r.method()} ${r.url()}`) // 새 글자가 적히면 우리 서버에서 그 글자의 글꼴 조각을 받는다
     page.on('request', watch)
     await listen(page)
     await say(page, question.slice(0, 5))

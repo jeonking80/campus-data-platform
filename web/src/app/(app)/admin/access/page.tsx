@@ -1,8 +1,9 @@
 import type { Metadata } from 'next'
+import Form from 'next/form'
 import { moment } from '@/components/change-table'
-import { PageHead } from '@/components/page-head'
 import { Pager } from '@/components/pager'
 import { Table } from '@/components/table'
+import { TipRow } from '@/components/tip'
 import { accesses, PAGE, pageNumber, RESOURCES } from '@/lib/admin'
 import { ACCESS, ROLES } from '@/lib/roles'
 import { address } from '@/lib/search'
@@ -32,47 +33,54 @@ export default async function AccessLog({ searchParams }: { searchParams: Promis
   if (!rows) return null
   return (
     <>
-      <PageHead title={ACCESS.name} lead="누가 언제 어떤 학생의 정보를 보았는지 확인합니다." />
-      <form className="search panel" role="search">
-        <label>
-          시작일
-          <input name="from" type="date" defaultValue={filter.from} />
-        </label>
-        <label>
-          종료일
-          <input name="to" type="date" defaultValue={filter.to} />
-        </label>
-        <label>
-          역할
-          <select name="role" defaultValue={filter.role}>
-            <option value="">모든 역할</option>
-            {VIEWERS.map((r) => (
-              <option key={r} value={r}>
-                {ROLES[r]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          한 일
-          <select name="resource" defaultValue={filter.resource}>
-            <option value="">모두</option>
-            {Object.entries(RESOURCES).map(([code, name]) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          학생의 가명 키
-          <input name="student" defaultValue={student} maxLength={36} size={38} />
-        </label>
-        <button className="button primary" type="submit">
-          찾기
-        </button>
-      </form>
       <section className="section-card" aria-label={ACCESS.name}>
+        <div className="card-head items-end">
+          <TipRow
+            id="access"
+            tip="학생의 상세를 열거나 엑셀로 내려받은 기록입니다. 대학 관리자는 학생의 이름을 볼 수 없으므로 가명 키로 표시합니다. 가명 키로 찾으면 그 학생이 들어 있는 내려받기도 나옵니다. 기록은 고치거나 지울 수 없고 2년 동안 보관합니다. 체험 계정의 접속 주소는 남기지 않습니다."
+          >
+            <h1>{ACCESS.name}</h1>
+          </TipRow>
+          <Form className="search" action={ACCESS.href} role="search" scroll={false}>
+            <label>
+              시작일
+              <input name="from" type="date" defaultValue={filter.from} />
+            </label>
+            <label>
+              종료일
+              <input name="to" type="date" defaultValue={filter.to} />
+            </label>
+            <label>
+              역할
+              <select name="role" defaultValue={filter.role}>
+                <option value="">모든 역할</option>
+                {VIEWERS.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLES[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              한 일
+              <select name="resource" defaultValue={filter.resource}>
+                <option value="">모두</option>
+                {Object.entries(RESOURCES).map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              학생의 가명 키
+              <input name="student" defaultValue={student} maxLength={36} size={30} />
+            </label>
+            <button className="button primary" type="submit">
+              찾기
+            </button>
+          </Form>
+        </div>
         {rows.length === 0 ? (
           <p className="empty">{mistake ? '가명 키의 모양이 아닙니다.' : '조건에 맞는 기록이 없습니다.'}</p>
         ) : (
@@ -89,11 +97,8 @@ export default async function AccessLog({ searchParams }: { searchParams: Promis
             ))}
           </Table>
         )}
-        <Pager before={page > 1 && address(ACCESS.href, { ...filter, page: page - 1 })} after={rows.length > PAGE && address(ACCESS.href, { ...filter, page: page + 1 })} />
-        <p className="help">
-          학생의 상세를 열거나 엑셀로 내려받은 기록입니다. 대학 관리자는 학생의 이름을 볼 수 없으므로 가명 키로 표시합니다. 가명 키로 찾으면 그 학생이 들어 있는 내려받기도 나옵니다. 기록은 고치거나 지울 수 없고 2년 동안 보관합니다. 체험 계정의 접속 주소는 남기지 않습니다.
-        </p>
       </section>
+      <Pager before={page > 1 && address(ACCESS.href, { ...filter, page: page - 1 })} after={rows.length > PAGE && address(ACCESS.href, { ...filter, page: page + 1 })} at={`${page}쪽`} />
     </>
   )
 }

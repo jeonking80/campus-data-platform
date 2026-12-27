@@ -1,4 +1,3 @@
-import { spread } from '@/components/charts'
 import { expect, GAON, login, NURI, PROJECT, sql, table, test } from './help'
 
 /** 산학협력 성과 화면 (KPI-06~08, KPI-10). 정답은 뷰를 거치지 않고 저장한 값에서 다시 계산한다 */
@@ -41,13 +40,16 @@ type Row = Awaited<ReturnType<typeof answers>>[number]
 const WORD: Record<string, string> = { SUPPRESSED: '비공개', NOT_COMPUTABLE: '계산 불가' }
 const level = (pct: number) => (pct >= 100 ? '달성' : pct >= 80 ? '진행' : '미달 주의')
 const tag = (r: Row) => ({ PROVISIONAL: '잠정', IN_PROGRESS: '진행 중' })[r.period_state as string] ?? ''
-/** 표의 한 줄. 지표별 표에는 마지막 칸 앞에 대상이 있다 */
-const line = (r: Row) => [
+const gap = (r: Row) => `${text(r.code, Math.abs(Math.round((r.value - r.target) * 10) / 10))}${unit(r.code) === '%' ? 'p' : ''} ${r.value >= r.target ? '초과' : '부족'}`
+/** 표의 한 줄. 지표별 표에는 마지막 칸 앞에 대상이 있고, 그 칸에 기준연도를 적는다 */
+const line = (r: Row, all = false) => [
   r.pct === null || r.status !== 'OK' ? '–' : level(r.pct),
   WORD[r.status] ?? (r.pct === null ? '계산 불가' : `${number(r.pct, 1)}%`),
   WORD[r.status] ?? text(r.code, r.value),
   text(r.code, r.target),
-  WORD[r.status] ?? (r.growth === null ? '계산 불가' : `${r.base_year}년보다 ${sign(r.growth)}${number(Math.abs(r.growth), 1)}% (${sign(r.value - r.base)}${text(r.code, Math.abs(r.value - r.base))}${unit(r.code) === '%' ? 'p' : ''})`),
+  r.pct === null || r.status !== 'OK' ? '–' : gap(r),
+  ...(all ? [`${r.year}${GRADUATES.test(r.code) ? '년 졸업자' : '학년도'}${tag(r)}`] : []),
+  WORD[r.status] ?? (r.growth === null ? '계산 불가' : `${all ? `${r.base_year}년보다 ` : ''}${sign(r.growth)}${number(Math.abs(r.growth), 1)}% (${sign(r.value - r.base)}${text(r.code, Math.abs(r.value - r.base))}${unit(r.code) === '%' ? 'p' : ''})`),
 ]
 
 for (const [id, name, user, version] of [[1, '가온대학교', PROJECT, 1], [2, '누리대학교', { ...NURI, subject: 'PROJECT_STAFF' }, 2]] as const)
@@ -63,15 +65,17 @@ for (const [id, name, user, version] of [[1, '가온대학교', PROJECT, 1], [2,
       const goals = all.filter((r) => r.target_state !== 'NONE')
       if (goals.length) {
         const shown = await table(page, '목표 대비 실적 표')
-        expect(shown[0]).toEqual(['지표', '상태', '달성률', '실적', '목표', '대상', '기준연도 대비'])
-        expect(shown.slice(1), `${year}`).toEqual(goals.map((r) => [NAMES[r.code], ...line(r).toSpliced(4, 0, `${year}${GRADUATES.test(r.code) ? '년 졸업자' : '학년도'}${tag(r)}`)]))
+        expect(shown[0]).toEqual(['지표', '상태', '달성률', '실적', '목표', '목표까지', '대상', '기준연도 대비'])
+        // 손볼 것부터: 달성률이 낮은 차례이고, 계산하지 못한 것은 뒤에 온다
+        const order = goals.toSorted((a, b) => (a.status === 'OK' ? (a.pct ?? Infinity) : Infinity) - (b.status === 'OK' ? (b.pct ?? Infinity) : Infinity))
+        expect(shown.slice(1), `${year}`).toEqual(order.map((r) => [NAMES[r.code], ...line(r, true)]))
         const count = (word: string) => goals.filter((r) => (r.pct === null || r.status !== 'OK' ? '달성률 없음' : level(r.pct)) === word).length
-        await expect(page.locator('.counts > div')).toHaveText(['미달 주의', '진행', '달성', ...(count('달성률 없음') ? ['달성률 없음'] : [])].map((w) => `${w}${count(w)}개`))
+        await expect(page.locator('.counts button')).toHaveText([`전체 지표${goals.length}개`, ...['미달 주의', '진행', '달성', ...(count('달성률 없음') ? ['달성률 없음'] : [])].map((w) => `${w}${count(w)}개`)])
       } else await expect(page.locator('section[aria-labelledby=goals] .empty')).toHaveText(id === 1 ? '이 연도에는 정한 목표가 없습니다.' : /승인된 산학협력 실적 파일이 없어/)
       // 목표가 없는 지표는 표에 칸을 두지 않고 따로 보여준다
       const others = all.filter((r) => r.target_state === 'NONE' && ORDER.indexOf(r.code) < 12)
-      await expect(page.locator('.tile h3')).toHaveText(others.map((r) => NAMES[r.code] as string))
-      await expect(page.locator('.tile .value')).toHaveText(others.map((r) => WORD[r.status] ?? text(r.code, r.value)))
+      await expect(page.locator('.tile h3')).toHaveText(others.map((r) => NAMES[r.code]!.replace(/최대.+$/, '')))
+      await expect(page.locator('.tile h3 + p')).toHaveText(others.map((r) => WORD[r.status] ?? text(r.code, r.value)))
     }
   })
 
@@ -97,13 +101,13 @@ test('KPI-07 달성률을 계산할 수 없으면 이유를 알려준다', async
   ] as const) {
     await page.goto(`/industry/${path}`)
     await expect(facts.locator('.help'), path).toHaveText(why)
-    await expect(facts, path).toContainText('달성률계산 불가상태–')
+    await expect(facts, path).toContainText('달성률–계산 불가')
   }
   await page.goto('/industry/INTERN_WEIGHTED_RATE?year=2026') // 목표가 없으면 비교하는 칸 자체가 없다
   await expect(page.locator('#value')).toBeVisible()
   await expect(facts).toHaveCount(0)
   await as(NURI, '/industry/EMP_RATE?year=2025')
-  await expect(facts).toContainText('달성률비공개상태–')
+  await expect(facts).toContainText('달성률–비공개')
   await expect(facts.locator('.help')).toHaveText('인원이 적어 실적을 숨겼으므로 달성률도 숨깁니다.')
   await expect(page.locator('section[aria-labelledby=value]')).not.toContainText('분자')
 })
@@ -117,11 +121,12 @@ for (const user of [PROJECT, GAON])
     await expect(page).toHaveURL('/industry/INTERN_COMPLETION_RATE?year=2026')
     const want = rows.find((r) => r.code === 'INTERN_COMPLETION_RATE' && r.year === 2026)
     const value = page.locator('section[aria-labelledby=value]')
-    await expect(value).toContainText(`수료한 실습 (분자)${want.numerator}전체 실습 (분모)${want.denominator}`)
+    await expect(value).toContainText(`수료한 실습${want.numerator}÷전체 실습${want.denominator}`)
     await expect(value).toContainText(text(want.code, want.value))
-    await expect(page.locator('section[aria-labelledby=goal]')).toContainText(`목표95.0%달성률${number(want.pct, 1)}%상태미달 주의기준연도(2023년) 값40.0%`)
+    await expect(page.locator('section[aria-labelledby=goal]')).toContainText(`달성률미달 주의${number(want.pct, 1)}%목표보다 ${gap(want)}`)
+    await expect(page.locator('section[aria-labelledby=goal]')).toContainText('목표95.0%기준연도(2023년) 값40.0%')
     const same = rows.filter((r) => r.code === want.code && r.segment === '*').sort((a, b) => b.year - a.year)
-    expect((await table(page, '연도별 실적 표')).slice(1)).toEqual(same.map((r) => [`${r.year}년${tag(r)}`, ...(r.target_state === 'NONE' ? ['–', '–', text(r.code, r.value), '–', '–'] : line(r))]))
+    expect((await table(page, '연도별 실적 표')).slice(1)).toEqual(same.map((r) => [`${r.year}년${tag(r)}`, ...(r.target_state === 'NONE' ? ['–', '–', text(r.code, r.value), '–', '–', '–'] : line(r))]))
 
     // 실행 번호는 지금 보이는 게시에 쓴 것이고, 건수는 운영 이력과 같다
     const [release] = await sql(`select run_ids, to_char(industry_received_at at time zone 'Asia/Seoul', 'YYYY. FMMM. FMDD.') as received from svc.release join svc.published_university using (release_id) where release.university_id = 1`)
@@ -130,7 +135,7 @@ for (const user of [PROJECT, GAON])
     expect(shown.map(([source, use, run, day, , ...counts]) => [source, use, run, day, ...counts])).toEqual(
       runs.map((r, i) => [['학사', '산학협력 실적'][i], ['실적', '실적, 목표'][i], r.run_id, r.day, ...[r.read_count, r.valid_count, r.quarantined_count].map((n) => number(n))]),
     )
-    await expect(page.locator('section[aria-labelledby=origin] .help')).toContainText(`${release.received}`)
+    await expect(page.locator('section[aria-labelledby=origin] .tip-box')).toContainText(`${release.received}`)
     // 격리 사유는 대학 관리자만 이어서 볼 수 있다
     const more = page.locator('section[aria-labelledby=origin]').getByRole('link')
     if (user === PROJECT) await expect(more).toHaveCount(0)
@@ -171,16 +176,16 @@ test('KPI-10 일반 취업률과 가중 취업률은 이름이 다르고, 가중
   expect(at('EMP_RATE').value).not.toBe(at('WEIGHTED_EMP_RATE').value)
   await as(PROJECT, '/industry')
   await expect(page.getByRole('row').filter({ hasText: '사업용 가중 취업률' })).toContainText('최대 70%')
-  await expect(page.locator('.terms')).toContainText('모두 지역 안에 취업해도 최대 70%이며, 위의 취업률과 다른 값')
+  await expect(page.locator('.terms')).toContainText('모두 지역 안에 취업해도 최대 70%이며, 취업률과 다른 값')
   // 참여 여부로 나눈 취업률은 효과라고 말하지 않는다
   const groups = [['현장실습 참여', at('EMP_RATE', 'INTERN')], ['현장실습 미참여', at('EMP_RATE', 'NO_INTERN')]] as const
   const shown = await table(page, '집단별 취업률 표')
   expect(shown[0]?.[1]).toBe(`취업률대학 전체 ${text('EMP_RATE', at('EMP_RATE').value)}`)
   expect(shown.slice(1).sort()).toEqual(groups.map(([name, r]) => [name, text('EMP_RATE', r.value), number(r.numerator), number(r.denominator)]).sort())
-  await expect(page.locator('section[aria-labelledby=interns] .help')).toContainText('두 집단의 차이이며 실습의 효과를 뜻하지 않습니다.')
+  await expect(page.locator('section[aria-labelledby=interns] .tip-box')).toContainText('두 집단의 차이이며 실습의 효과를 뜻하지 않습니다.')
   await page.goto('/industry/WEIGHTED_EMP_RATE')
   await expect(page.locator('h1')).toHaveText('사업용 가중 취업률최대 70%')
-  await expect(page.locator('section[aria-labelledby=value] .help')).toContainText('일반 취업률과 비교하지 않습니다')
+  await expect(page.locator('section[aria-labelledby=value] .tip-box')).toContainText('일반 취업률과 비교하지 않습니다')
 })
 
 test('없는 지표는 없는 주소이고, 없는 연도는 가장 최근 연도를 보여준다', async ({ request, page, as }) => {
@@ -216,9 +221,10 @@ for (const [id, user] of [[1, GAON], [1, PROJECT], [2, NURI], [2, { ...NURI, sub
     if (id === 1) expect([...new Set(rows.map((r) => r.state))].sort()).toEqual(['기한 없음', '만료 임박', '협약 만료', '협약 유효'])
     await as(user, '/industry')
     await page.getByRole('navigation', { name: '산학협력 화면' }).getByRole('link', { name: '참여 기업' }).click()
+    await expect(page).toHaveURL('/industry/companies')
     await expect(page.locator('h1')).toHaveText('참여 기업')
     const count = (...states: string[]) => rows.filter((r) => states.includes(r.state)).length
-    await expect(page.locator('.stats dt')).toHaveText(['전체 협약 기업', '협약 유효', '만료 임박 (60일 내)', '협약 만료'])
+    await expect(page.locator('.stats a')).toHaveText([/^전체 협약 기업/, /^협약 유효기한 없음 \d+개/, /^만료 임박60일 안/, /^협약 만료/])
     await expect(page.locator('.stats strong')).toHaveText([rows.length, count('협약 유효', '기한 없음'), count('만료 임박'), count('협약 만료')].map((n) => `${n}개`))
     const shown: string[][] = []
     for (let at = 1; ; at++) {
@@ -232,7 +238,7 @@ for (const [id, user] of [[1, GAON], [1, PROJECT], [2, NURI], [2, { ...NURI, sub
       await next.click()
       await expect(page.locator('#found')).toContainText(`가운데 ${at + 1}쪽`)
     }
-    expect(shown).toEqual(rows.map((r) => [r.key, r.name, r.sido ? PLACE[r.sido] : '소재지 미상', r.state, r.starts, r.ends ?? '–', ...(staff ? [String(r.interns), String(r.completed)] : [])]))
+    expect(shown).toEqual(rows.map((r) => [r.key, r.name, r.sido ? PLACE[r.sido] : '소재지 미상', r.state, r.starts, `${r.ends ?? '–'}${r.state === '만료 임박' ? `D-${r.days}` : ''}`, ...(staff ? [String(r.interns), String(r.completed)] : [])]))
     if (id === 1) expect(rows.some((r) => r.interns > r.completed && r.completed > 0)).toBe(true) // 두 건수를 바꿔 적으면 드러나는 데이터
   })
 
@@ -253,7 +259,7 @@ test('참여 기업: 이름과 번호, 소재지, 협약 상태로 찾고, 틀�
     await search.getByLabel('협약 상태').selectOption(state || '모든 상태')
     await search.getByRole('button', { name: '찾기' }).click()
     await expect(page.locator('#found'), `${q} ${place} ${state}`).toContainText(`기업 ${want.length}개`)
-    if (want.length) expect((await table(page, '참여 기업 목록 표')).slice(1).map((r) => r[0])).toEqual(want.map((r) => r.key).slice(0, 25))
+    if (want.length) await expect.poll(async () => (await table(page, '참여 기업 목록 표')).slice(1).map((r) => r[0])).toEqual(want.map((r) => r.key).slice(0, 25))
     else await expect(page.locator('.empty')).toHaveText('조건에 맞는 기업이 없습니다.')
     await expect(page.locator('.stats strong').first()).toHaveText(`${rows.length}개`) // 위의 카드는 찾은 것과 상관없는 전체다
   }
@@ -276,7 +282,7 @@ test('참여 기업: 게시 전에는 없다고 알려주고, 볼 수 없는 역
 
 test('참여 기업: 기업과 실습 지표의 근거에서 기업 목록으로 이어진다', async ({ page, as }) => {
   await as(PROJECT, '/industry/COMPANY_COUNT')
-  const link = page.getByRole('link', { name: '참여 기업 목록 보기' })
+  const link = page.getByRole('link', { name: '참여 기업 목록' })
   await link.click()
   await expect(page).toHaveURL('/industry/companies')
   await expect(page.locator('.subtabs [aria-current]')).toHaveText('참여 기업')
@@ -288,26 +294,14 @@ test('참여 기업: 기업과 실습 지표의 근거에서 기업 목록으로
 
 test('그래프는 표와 같은 값을 쓰고, 화면 낭독기에는 표만 읽어준다', async ({ page, as }) => {
   await as(PROJECT, '/industry/INTERN_COMPLETION_RATE?year=2026')
-  const goal = (await answers(1, 1)).find((r) => r.code === 'INTERN_COMPLETION_RATE' && r.year === 2026)
-  await expect(page.locator('.gauge-head')).toHaveText(`${number(goal.pct, 1)}%실적 ${text(goal.code, goal.value)} / 목표 ${text(goal.code, goal.target)}`)
-  await expect(page.locator('.gauge text')).toHaveText(['0%', '80%주의', '100%달성', '120%+'])
   const years = (await table(page, '연도별 실적 표')).slice(1).reverse()
-  await expect(page.locator('.years-chart .value-label')).toHaveText(years.map((r) => r[3] as string))
+  const values = (all: string[]) => all.filter((t) => /^[\d,.]+(%|개|명)$/.test(t) && !/^\d+%$/.test(t))
+  await expect.poll(async () => values(await page.locator('section[aria-labelledby=by-year] svg text').allTextContents())).toEqual(years.map((r) => r[3]!))
   await page.goto('/dashboard')
-  const trend = page.locator('section[aria-labelledby=by-year] svg').first().locator('.value-label')
-  const shown = (await table(page, /^졸업연도별 취업률/)).slice(1).flatMap((r) => r.slice(1)).filter((v) => v.endsWith('%'))
-  expect((await trend.allTextContents()).map((t) => t.replace('● ', '')).sort()).toEqual(shown.sort())
+  const shown = (await table(page, /^졸업연도별 취업률/)).slice(1).map((r) => r[1]!).filter((v) => v.endsWith('%'))
+  await expect.poll(async () => values(await page.locator('section[aria-labelledby=trend] svg text').allTextContents()).sort()).toEqual(shown.sort())
   for (const path of ['/dashboard', '/industry', '/industry/INTERN_COMPLETION_RATE', '/industry/companies']) {
     await page.goto(path)
     expect(await page.locator('svg').evaluateAll((all) => all.filter((s) => !s.closest('[aria-hidden=true]')).length), path).toBe(0)
-  }
-})
-
-test('그래프의 이름표는 값이 가까워도 16픽셀보다 가까워지지 않는다', () => {
-  for (const at of [[100, 101, 102], [16, 16, 16], [250, 251, 249], [30, 200, 31], [120], []]) {
-    const placed = spread(at, 16, 260)
-    const order = at.map((_, i) => i).sort((a, b) => at[a]! - at[b]!)
-    order.slice(1).forEach((i, n) => expect(placed[i]! - placed[order[n]!]!).toBeGreaterThanOrEqual(16))
-    for (const y of placed) expect(y >= 16 && y <= 260).toBe(true)
   }
 })

@@ -91,3 +91,47 @@ export function change(code: MetricCode, row: Row | undefined): string | null {
   if (row.yoy_status !== 'OK') return `전년 비교 ${STATUS[row.yoy_status]}`
   return Number(row.yoy_diff) === 0 ? '전년과 같음' : `전년보다 ${difference(code, row.yoy_diff)}`
 }
+
+/** 한 게시의 지표에서 연도, 학과, 지표로 값을 찾는다. 브라우저의 화면도 함께 쓴다 */
+export class Metrics {
+  constructor(readonly rows: Row[]) {}
+
+  get version(): number | undefined {
+    return this.rows[0]?.formula_version
+  }
+
+  /** 최근 연도부터 */
+  get years(): number[] {
+    return [...new Set(this.rows.map((r) => r.ref_year))].filter((y) => y > 0).sort((a, b) => b - a)
+  }
+
+  /** 큰 숫자로 보여줄 범위. 대학 전체를 볼 수 없는 교수는 소속 학과 */
+  get scope(): { key: string; name: string | null } {
+    const row = this.rows.find((r) => r.department_key === '*') ?? this.rows[0]
+    return { key: row?.department_key ?? '*', name: row?.department_name ?? null }
+  }
+
+  row(code: MetricCode, year: number, department = this.scope.key): Row | undefined {
+    return this.rows.find((r) => r.metric_code === code && r.ref_year === year && r.department_key === department)
+  }
+
+  /** 이 지표들 가운데 하나라도 행이 있는 학과. 행이 없는 연도에는 비어 있다 */
+  departments(codes: MetricCode[], year: number): { key: string; name: string }[] {
+    const found = new Map<string, string>()
+    for (const r of this.rows)
+      if (r.ref_year === year && r.department_key !== '*' && (codes as string[]).includes(r.metric_code)) found.set(r.department_key, r.department_name ?? r.department_key)
+    return [...found].map(([key, name]) => ({ key, name }))
+  }
+}
+
+/** 전년과 견줄 글자. 끝나지 않은 기간을 지난 기간 전체와 빼면 떨어진 것처럼 보이므로, 그때는 차이 대신 지난 값을 그대로 적는다 */
+export function versus(code: MetricCode, row: Row | undefined, before: Row | undefined): { text: string; trend: '' | 'up' | 'down' } | null {
+  if (row?.status !== 'OK') return null
+  if (row.period_state === 'PROVISIONAL' || row.period_state === 'IN_PROGRESS') {
+    if (before?.status !== 'OK') return null
+    return { text: `${before.ref_year}년${row.period_state === 'IN_PROGRESS' ? ' 전체' : ''} ${show(code, before).text}`, trend: '' }
+  }
+  const text = change(code, row)
+  const diff = row.yoy_status === 'OK' ? Number(row.yoy_diff) : 0
+  return text === null ? null : { text, trend: diff > 0 ? 'up' : diff < 0 ? 'down' : '' }
+}

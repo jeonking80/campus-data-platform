@@ -128,7 +128,9 @@ def document():
 | 사용권 | 어디에 | 이 프로젝트에서 |
 |---|---|---|
 | LGPL-3.0 | psycopg, npm의 `@img/sharp-libvips-*`(Next.js가 고르는 이미지 처리) | 고치지 않고 라이브러리로만 사용 |
-| MPL-2.0 | `axe-core`(접근성 시험), Terraform의 AWS 공급자 | 고치지 않고 시험에만 사용 |
+| MPL-2.0 | `axe-core`(접근성 시험), Terraform의 AWS 공급자, `lightningcss`(Tailwind CSS가 스타일을 만들 때) | 고치지 않고 시험하고 빌드할 때만 사용. 브라우저로 보내지 않음 |
+| OFL-1.1 | `pretendard`(화면 글꼴) | 고치지 않고 화면과 함께 보냄. 글꼴만 따로 팔지 않음 |
+| BlueOak-1.0.0 | `graceful-fs`(빌드 도구) | MIT와 비슷한 조건. 빌드할 때만 사용 |
 | Amazon Software License 1.0 | AWS의 Glue 이미지 | 로컬에서 정제 작업을 개발하고 시험하는 데만 사용. 고치거나 배포하지 않음 |
 | BUSL-1.1 | Terraform | 구성안 검사에만 사용. HashiCorp와 경쟁하는 서비스를 만들지 않음 |
 | GPL이 함께 적힌 것 | Composer의 `nette/*` | 셋 가운데 BSD-3-Clause를 고름 |

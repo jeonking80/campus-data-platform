@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import type { Tone } from '@/components/badge'
 import type { Role } from './roles'
+import { orderBy } from './sort'
 
 /** 학생 화면이 보여주는 것. 어느 학생이 보이는지는 RLS가 정한다 (데이터 설계서 10장).
  * 글자로 늘어놓을 때는 collate "C"를 쓴다. DB의 기본 정렬은 설치마다 다르고 한글이 가나다순이 아닌 곳도 있다 */
@@ -42,6 +43,8 @@ export type Listed = { student_key: string; student_no: string | null; full_name
 
 /** 목록과 내려받기가 함께 쓰는 열. 연락처와 성적은 넣지 않는다 */
 export const COLUMNS = ['학번', '이름', '학과', '학적 상태', '학년', '입학연도', '졸업일']
+/** 목록에서 줄을 세울 수 있는 열 */
+export const SORTS: Record<string, string> = { no: 'student_no collate "C"', name: 'full_name collate "C"', department: 'd.name collate "C"', grade: "case when status_code in ('ENROLLED','ON_LEAVE') then grade_level end", admission: 'admission_year', graduated: 'graduated_on' }
 export const cells = (s: Listed) => [s.student_no, s.full_name, s.department, STATUS[s.status_code] ?? s.status_code, grade(s), String(s.admission_year), s.graduated_on].map((v) => v ?? '–')
 export const grade = (s: { status_code: string; grade_level: number | null }) => (s.grade_level && ['ENROLLED', 'ON_LEAVE'].includes(s.status_code) ? `${s.grade_level}학년` : null)
 
@@ -53,10 +56,10 @@ export async function count(db: PoolClient, filter: Filter): Promise<number> {
   return (await db.query(`select count(*)::int as n ${MATCHED}`, values(filter))).rows[0].n
 }
 
-/** 학번 순서. size가 없으면 끝까지 */
-export async function list(db: PoolClient, filter: Filter, page = 1, size: number | null = null): Promise<Listed[]> {
+/** 따로 고르지 않으면 학번 순서. size가 없으면 끝까지 */
+export async function list(db: PoolClient, filter: Filter, page = 1, size: number | null = null, sort = ''): Promise<Listed[]> {
   const { rows } = await db.query<Listed>(
-    `select student_key, student_no, full_name, d.name as department, status_code, grade_level, admission_year, graduated_on ${MATCHED} order by student_no collate "C", student_key limit $4 offset $5`,
+    `select student_key, student_no, full_name, d.name as department, status_code, grade_level, admission_year, graduated_on ${MATCHED} order by ${orderBy(SORTS, sort)} student_no collate "C", student_key limit $4 offset $5`,
     [...values(filter), size, (page - 1) * (size ?? 0)],
   )
   return rows

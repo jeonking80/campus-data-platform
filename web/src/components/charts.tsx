@@ -1,238 +1,250 @@
-import { type Progress, target } from '@/lib/industry'
-import { METRICS, type MetricCode, percent, PERIOD, type Row, show } from '@/lib/metrics'
+'use client'
 
-/** 서버에서 그리는 SVG. 아래의 표와 같은 값이므로 화면 낭독기에는 표만 읽어준다. 색은 globals.css의 --s1~3과 상태의 색 */
+import { useRouter } from 'next/navigation'
+import { useState } from 'react'
+import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { cn } from '@/lib/cn'
+import { amount, METRICS, type MetricCode, PERIOD } from '@/lib/metrics'
+
+/** 누르고 가리키는 그래프. 같은 값의 표가 늘 함께 있으므로 화면 낭독기에는 표만 읽어준다. 색은 globals.css의 --s1~3 */
 
 /** 지표의 색은 순서가 아니라 지표를 따라간다. 볼 수 있는 지표가 적은 교수에게도 같은 색이다 */
-const SERIES: Partial<Record<MetricCode, string>> = { EMP_RATE: 's1', EMP_INFO_RATE: 's2', LOCAL_SETTLE_RATE: 's3' }
-const GAP = 16
+const COLORS: Partial<Record<MetricCode, string>> = { EMP_INFO_RATE: 'var(--s2)', LOCAL_SETTLE_RATE: 'var(--s3)', PROGRAM_PART_RATE: 'var(--s2)', PROGRAM_COMPLETION_RATE: 'var(--s3)' }
+const colorOf = (code: MetricCode) => COLORS[code] ?? 'var(--s1)'
+// 다른 선 위에 놓여도 읽히게 글자 둘레를 바탕색으로 두른다
+const LABEL = { fill: 'var(--ink)', fontSize: 12, fontWeight: 650, stroke: 'var(--surface)', strokeWidth: 4, paintOrder: 'stroke' }
+const AXIS = { fill: 'var(--muted)', fontSize: 12 }
 
-/** 같은 해의 이름표가 겹치지 않게 위아래로 벌린다. 순서는 값의 순서 그대로이고 [top, bottom]을 벗어나지 않는다 */
-export function spread(wanted: number[], top: number, bottom: number): number[] {
-  const order = wanted.map((_, i) => i).sort((a, b) => wanted[a]! - wanted[b]!)
-  const placed = [...wanted]
-  order.forEach((i, n) => (placed[i] = Math.max(wanted[i]!, n ? placed[order[n - 1]!]! + GAP : top)))
-  order.toReversed().forEach((i, n) => (placed[i] = Math.min(placed[i]!, n ? placed[order[order.length - n]!]! - GAP : bottom)))
-  return placed
+/** 1, 2, 5의 배수로 끊은 눈금. 네댓 칸이 되게 한다 */
+function ticks(low: number, high: number, most = Infinity): number[] {
+  const rough = Math.max((high - low) / 4, 0.1)
+  const unit = 10 ** Math.floor(Math.log10(rough))
+  const step = [1, 2, 5, 10].map((n) => n * unit).find((n) => n >= rough)!
+  const [first, last] = [Math.floor(low / step), Math.ceil(high / step)]
+  return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toFixed(6))).filter((t) => t <= most)
 }
 
-type Point = { year: number; value: number | null; note: string | null }
+/** note: 아직 끝나지 않은 기간의 이름(잠정, 진행 중) */
+export type Point = { year: number; value: number | null; note: string | null }
+export type Series = { code: MetricCode; points: Point[] }
 
-/** 비율 지표의 연도별 흐름. 값이 있는 해가 둘보다 적으면 그리지 않는다 */
-export function TrendChart({ codes, years, rowOf }: { codes: MetricCode[]; years: number[]; rowOf: (code: MetricCode, year: number) => Row | undefined }) {
-  const series = codes.map((code) => ({
-    code,
-    points: years.toSorted((a, b) => a - b).map((year): Point => {
-      const row = rowOf(code, year)
-      return { year, value: row?.status === 'OK' ? Number(row.value) : null, note: PERIOD[row?.period_state ?? 'FINAL'] }
-    }),
+function Pop({ title, note, lines }: { title: string; note?: string | null; lines: { name: string; text: string; color?: string }[] }) {
+  return (
+    <div className="min-w-36 rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] shadow-pop">
+      <p className="mb-1 font-semibold">
+        {title}
+        {note && <span className="tag">{note}</span>}
+      </p>
+      {lines.map((l) => (
+        <p key={l.name} className="flex items-center gap-2">
+          {l.color && <span className="size-2 rounded-full" style={{ background: l.color }} />}
+          <span className="text-muted">{l.name}</span>
+          <span className="ml-auto pl-3 font-semibold tabular-nums">{l.text}</span>
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/** 연도별 추이. 범례를 누르면 선을 끄고 켠다. 끝나지 않은 기간으로 가는 선은 점선이다. to: 연도를 누르면 갈 곳 */
+export function TrendChart({ series, main, to, height = 290 }: { series: Series[]; main: MetricCode; to?: string; height?: number }) {
+  const router = useRouter()
+  const [off, setOff] = useState<string[]>([])
+  const years = (series[0]?.points ?? []).filter((_, i) => series.some((s) => s.points[i]?.value != null)).map((p) => p.year)
+  if (!years.length) return <p className="empty thin">그릴 값이 없습니다.</p>
+  const at = (s: Series, year: number) => s.points.find((p) => p.year === year)
+  const data = years.map((year, i) => ({
+    year,
+    note: series.map((s) => at(s, year)?.note).find(Boolean) ?? null,
+    ...Object.fromEntries(
+      series.flatMap((s) => {
+        const [now, next] = [at(s, year), at(s, years[i + 1] ?? 0)]
+        // 잠정은 점선으로 잇는다. 진행 중은 한 해를 다 채운 값이 아니어서 잇지 않고 점만 찍는다
+        return [
+          [s.code, now?.note ? null : now?.value],
+          [`${s.code}~`, now?.note || next?.note === PERIOD.PROVISIONAL ? now?.value : null],
+        ]
+      }),
+    ),
   }))
-  const shown = (series[0]?.points ?? []).map((p) => p.year).filter((_, i) => series.some((s) => s.points[i]!.value !== null))
-  if (shown.length < 2) return null
-  const drawn = series.map((s) => ({ ...s, points: s.points.filter((p) => shown.includes(p.year)) }))
+  const shown = series.filter((s) => s.code === main || !off.includes(s.code))
+  const { unit } = METRICS[main]
+  const values = shown.flatMap((s) => s.points.flatMap((p) => p.value ?? []))
+  const scale = unit === '%' ? ticks(Math.max(0, Math.min(...values) - 5), Math.max(...values) + 3, 100) : ticks(0, Math.max(...values) * 1.08)
+  const open = data.find((d) => d.note)?.note
   return (
-    <div className="chart" aria-hidden="true">
-      <ul className="legend">
-        {drawn.map((s) => (
-          <li key={s.code} className={SERIES[s.code]}>
-            {METRICS[s.code].name}
-          </li>
-        ))}
-      </ul>
-      {/* 글자가 줄어들지 않도록 넓은 화면과 좁은 화면의 것을 따로 그린다 */}
-      <Trend series={drawn} width={960} height={300} />
-      <Trend series={drawn} width={330} height={300} narrow />
-    </div>
-  )
-}
-
-function Trend({ series, width, height, narrow }: { series: { code: MetricCode; points: Point[] }[]; width: number; height: number; narrow?: boolean }) {
-  const [left, right, top, bottom] = [40, narrow ? 24 : 40, 24, height - 32]
-  const values = series.flatMap((s) => s.points.flatMap((p) => (p.value === null ? [] : [p.value])))
-  const low = Math.max(0, Math.floor((Math.min(...values) - 5) / 20) * 20)
-  const high = Math.min(100, Math.ceil(Math.max(...values) / 20) * 20) || 20
-  const years = series[0]!.points
-  const pad = narrow ? 26 : 60
-  const x = (i: number) => left + pad + ((width - left - right - 2 * pad) * i) / (years.length - 1)
-  const y = (v: number) => bottom - ((bottom - top) * (v - low)) / (high - low || 1)
-  const ticks = Array.from({ length: Math.round((high - low) / 20) + 1 }, (_, i) => low + i * 20)
-  const labels = years.map((_, i) => {
-    const own = series.flatMap((s) => (s.points[i]!.value === null ? [] : [{ code: s.code, value: s.points[i]!.value }]))
-    const at = spread(own.map((o) => y(o.value) - 12), top - 8, bottom - 6)
-    return own.map((o, n) => ({ ...o, y: at[n]! }))
-  })
-  return (
-    <svg className={narrow ? 'narrow' : 'wide-only'} viewBox={`0 0 ${width} ${height}`}>
-      <defs>
-        {series.map((s) => (
-          <linearGradient key={s.code} id={`area-${s.code}${narrow ? '-n' : ''}`} className={SERIES[s.code]} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="currentColor" stopOpacity="0.16" />
-            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-          </linearGradient>
-        ))}
-      </defs>
-      {ticks.map((t) => (
-        <g key={t}>
-          <line className="grid" x1={left} x2={width - right} y1={y(t)} y2={y(t)} />
-          <text className="axis" x={left - 8} y={y(t) + 4} textAnchor="end">
-            {t}%
-          </text>
-        </g>
-      ))}
-      {years.map((p, i) => (
-        <text key={p.year} className="axis" x={x(i)} y={height - 10} textAnchor="middle">
-          {p.year}년{!narrow && p.note && ` (${p.note})`}
-        </text>
-      ))}
-      {series.map((s) => (
-        <g key={s.code} className={SERIES[s.code]}>
-          {runs(s.points).map((run) => {
-            const line = run.map(({ i, value }) => `${x(i).toFixed(1)} ${y(value).toFixed(1)}`).join('L')
-            return (
-              <g key={run[0]!.i}>
-                <path d={`M${line}V${bottom}H${x(run[0]!.i).toFixed(1)}Z`} fill={`url(#area-${s.code}${narrow ? '-n' : ''})`} />
-                <path className="series" d={`M${line}`} />
-              </g>
-            )
-          })}
-          {s.points.map(
-            (p, i) =>
-              p.value !== null && (
-                <circle key={p.year} className="dot" cx={x(i)} cy={y(p.value)} r="4.5">
-                  <title>{`${p.year}년 ${METRICS[s.code].name} ${percent(String(p.value))}`}</title>
-                </circle>
-              ),
-          )}
-        </g>
-      ))}
-      {labels.map((own, i) =>
-        own.map((o) => (
-          <text key={`${o.code}${i}`} className="value-label" x={x(i)} y={o.y} textAnchor="middle">
-            <tspan className={SERIES[o.code]}>●</tspan> {percent(String(o.value))}
-          </text>
-        )),
-      )}
-    </svg>
-  )
-}
-
-/** 값이 이어지는 구간. 숨긴 해나 자료가 없는 해를 건너뛰어 잇지 않는다 */
-function runs(points: Point[]): { i: number; value: number }[][] {
-  const found: { i: number; value: number }[][] = []
-  points.forEach(({ value }, i) => {
-    if (value === null) return
-    if (points[i - 1]?.value == null) found.push([])
-    found.at(-1)!.push({ i, value })
-  })
-  return found
-}
-
-export const LEVEL_TONE = { AT_RISK: 'warn', IN_PROGRESS: 'info', ACHIEVED: 'good' } as const
-
-/** 달성률이 주의(80%)와 달성(100%) 기준의 어디에 있는지. 120%에서 자르고 숫자로 알린다 */
-export function GoalGauge({ code, row }: { code: MetricCode; row: Progress }) {
-  if (row.achievement_status !== 'OK' || !row.achievement_level) return null
-  const pct = Number(row.achievement_pct)
-  const at = (v: number) => `${(Math.min(Math.max(v, 0), 120) / 120) * 100}%`
-  return (
-    <div className={`gauge ${LEVEL_TONE[row.achievement_level]}`} aria-hidden="true">
-      <div className="gauge-head">
-        <strong>{percent(row.achievement_pct)}</strong>
-        <span>
-          실적 {show(code, row).text} / 목표 {target(code, row)}
-        </span>
+    <div aria-hidden="true">
+      <div className="mb-2 flex flex-wrap items-center gap-1 text-xs">
+        {series.map(({ code }) => {
+          const on = shown.some((s) => s.code === code)
+          return (
+            <span
+              key={code}
+              className={cn('inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-muted select-none', code === main ? 'bg-mute-soft font-semibold text-ink' : 'cursor-pointer hover:bg-sunken', !on && 'opacity-50')}
+              onClick={() => code !== main && setOff(on ? [...off, code] : off.filter((c) => c !== code))}
+            >
+              <span className="h-[3px] w-3 rounded-full" style={{ background: on ? colorOf(code) : 'var(--mute-mark)' }} />
+              {METRICS[code].name}
+            </span>
+          )
+        })}
+        {open && (
+          <span className="ml-auto inline-flex items-center gap-1.5 text-muted">
+            <span className="size-2.5 rounded-full border-2 border-edge" />
+            {open === PERIOD.PROVISIONAL ? '잠정' : '진행 중 (아직 한 해가 끝나지 않음)'}
+          </span>
+        )}
       </div>
-      <svg width="100%" height="62">
-        <rect className="rail" x="0" y="8" width="100%" height="14" rx="7" />
-        {pct > 0 && <rect className="fill" x="0" y="8" width={at(pct)} height="14" rx="7" />}
-        {[80, 100].map((v) => (
-          <line key={v} className="mark" x1={at(v)} x2={at(v)} y1="2" y2="30" />
-        ))}
-        <text className="axis" x="0" y="44">
-          0%
-        </text>
-        {[
-          [80, '주의'],
-          [100, '달성'],
-        ].map(([v, name]) => (
-          <text key={v} className="axis" x={at(v as number)} y="44" textAnchor="middle">
-            {v}%
-            <tspan x={at(v as number)} dy="15">
-              {name}
-            </tspan>
-          </text>
-        ))}
-        <text className="axis end" x="100%" y="44" textAnchor="end">
-          120%+
-        </text>
-      </svg>
+      <ResponsiveContainer width="100%" height={height}>
+        <LineChart
+          data={data}
+          margin={{ top: 22, right: 24, bottom: 0, left: 0 }}
+          accessibilityLayer={false}
+          className={to && 'cursor-pointer'}
+          onClick={(e) => to && e?.activeLabel && router.push(`${to}?year=${e.activeLabel}`, { scroll: false })}
+        >
+          <CartesianGrid vertical={false} stroke="var(--line)" />
+          <XAxis dataKey="year" tickFormatter={(y) => `${y}년`} tick={AXIS} tickLine={false} axisLine={{ stroke: 'var(--line)' }} padding={{ left: 28, right: 28 }} />
+          <YAxis domain={[scale[0]!, scale.at(-1)!]} ticks={scale} interval={0} tickFormatter={(v) => `${v}${unit}`} tick={AXIS} tickLine={false} axisLine={false} width={46} />
+          <Tooltip
+            cursor={{ stroke: 'var(--edge)', strokeDasharray: '3 3' }}
+            isAnimationActive={false}
+            content={({ active, label }) => {
+              const year = Number(label)
+              return (
+                active && (
+                  <Pop
+                    title={`${year}년`}
+                    note={data.find((d) => d.year === year)?.note}
+                    lines={shown.map((s) => ({ name: METRICS[s.code].name, color: colorOf(s.code), text: at(s, year)?.value == null ? '값 없음' : amount(s.code, String(at(s, year)?.value)) }))}
+                  />
+                )
+              )
+            }}
+          />
+          {shown
+            .toSorted((a, b) => Number(a.code === main) - Number(b.code === main))
+            .flatMap(({ code }) => {
+              const on = code === main
+              const look = { type: 'linear' as const, stroke: colorOf(code), strokeWidth: on ? 2.5 : 1.75, strokeOpacity: on ? 1 : 0.55, isAnimationActive: false, activeDot: { r: 5, strokeWidth: 2, stroke: 'var(--surface)' } }
+              const label = on && <LabelList position="top" offset={10} formatter={(v) => (v == null ? '' : amount(code, String(v)))} style={LABEL} />
+              return [
+                <Line
+                  key={`${code}~`}
+                  dataKey={`${code}~`}
+                  {...look}
+                  strokeDasharray="5 4"
+                  dot={({ cx, cy, index }) =>
+                    data[index]?.note && cy != null ? <circle key={index} cx={cx} cy={cy} r={on ? 4.5 : 3.5} fill="var(--surface)" stroke={colorOf(code)} strokeWidth={2} strokeDasharray="0" /> : <g key={index} />
+                  }
+                >
+                  {on && (
+                    <LabelList
+                      position="top"
+                      offset={10}
+                      valueAccessor={(_: unknown, index: number) =>
+                        data[index]?.note
+                          ? (at(
+                              shown.find((s) => s.code === code)!,
+                              years[index]!,
+                            )?.value ?? undefined)
+                          : undefined
+                      }
+                      formatter={(v) => (v == null ? '' : amount(code, String(v)))}
+                      style={LABEL}
+                    />
+                  )}
+                </Line>,
+                <Line key={code} dataKey={code} {...look} dot={{ r: on ? 4 : 3, fill: colorOf(code), fillOpacity: 1, strokeWidth: 0 }}>
+                  {label}
+                </Line>,
+              ]
+            })}
+        </LineChart>
+      </ResponsiveContainer>
     </div>
   )
 }
 
-/** 연도별 실적의 막대와 목표의 점선. year: 지금 보는 해 */
-export function YearGoalBars({ code, rows, year }: { code: MetricCode; rows: Progress[]; year: number }) {
-  const own = rows.toSorted((a, b) => a.ref_year - b.ref_year).slice(-6)
-  if (own.length < 2 || !own.some((r) => r.status === 'OK')) return null
-  const goal = (r: Progress) => (r.target_state === 'SET' && r.target_value !== null ? Number(r.target_value) : null)
-  const most = Math.max(...own.flatMap((r) => [r.status === 'OK' ? Number(r.value) : 0, goal(r) ?? 0])) || 1
-  const [top, floor] = [12, 172]
-  const y = (v: number) => floor - ((floor - top) * v) / most
-  const step = 100 / own.length
+export type YearBar = { year: number; value: number | null; target: number | null; note: string | null }
+
+/** 연도별 실적 막대와 그해의 목표 선. 고른 연도만 진하다. 높이는 놓인 칸에 맞춘다. to: 연도를 누르면 갈 곳 */
+export function YearBars({ code, bars, year, to }: { code: MetricCode; bars: YearBar[]; year: number; to: string }) {
+  const router = useRouter()
+  const { unit } = METRICS[code]
+  const scale = ticks(0, Math.max(...bars.flatMap((b) => [b.value ?? 0, b.target ?? 0])) * 1.05)
+  const say = (v: number | null | undefined) => (v == null ? '값 없음' : amount(code, String(v)))
+  if (!bars.some((b) => b.value !== null)) return <p className="empty thin">그릴 값이 없습니다.</p>
   return (
-    <div className="chart" aria-hidden="true">
-      <ul className="legend">
-        <li className="s1">실적</li>
-        {own.some((r) => goal(r) !== null) && <li className="goal">목표</li>}
-      </ul>
-      <svg className="years-chart" width="100%" height="232">
-        <line className="grid" x1="0" x2="100%" y1={floor} y2={floor} />
-        {own.map((r, i) => {
-          const set = goal(r)
-          const value = r.status === 'OK' ? Number(r.value) : null
-          return (
-            // 해마다 가운데를 0으로 둔 작은 그림. 화면이 넓어져도 막대가 굵어지지 않는다
-            <svg key={r.ref_year} x={`${step * (i + 0.5)}%`} className={r.ref_year === year ? 'now' : undefined}>
-              {value !== null && value > 0 && (
-                <rect className="column" x="-20" width="40" y={y(value)} height={floor - y(value)} rx="4">
-                  <title>{`${r.ref_year}년 실적 ${show(code, r).text}`}</title>
-                </rect>
-              )}
-              {set !== null && <line className="goal-line" x1="-32" x2="32" y1={y(set)} y2={y(set)} />}
-              <text className="value-label" y={floor + 19} textAnchor="middle">
-                {show(code, r).text}
-              </text>
-              <text className="axis" y={floor + 36} textAnchor="middle">
-                {set === null ? '목표 없음' : `목표 ${target(code, r)}`}
-              </text>
-              <text className="axis year" y={floor + 54} textAnchor="middle">
-                {r.ref_year}년
-              </text>
-            </svg>
-          )
-        })}
-      </svg>
+    <div className="flex flex-1 flex-col" aria-hidden="true">
+      <div className="mb-2 flex flex-wrap gap-4 text-xs text-muted">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="size-2.5 rounded-[3px] bg-brand" />
+          실적
+        </span>
+        {bars.some((b) => b.target !== null) && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 border-t-2 border-ink" />
+            목표
+          </span>
+        )}
+      </div>
+      <div className="relative min-h-[260px] flex-1">
+        <div className="absolute inset-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={bars} margin={{ top: 22, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false} className="cursor-pointer" onClick={(e) => e?.activeLabel && router.push(`${to}?year=${e.activeLabel}`, { scroll: false })}>
+              <CartesianGrid vertical={false} stroke="var(--line)" />
+              <XAxis dataKey="year" tickFormatter={(y) => `${y}년`} tick={AXIS} tickLine={false} axisLine={{ stroke: 'var(--line)' }} />
+              <YAxis domain={[0, scale.at(-1)!]} ticks={scale} interval={0} tickFormatter={(v) => `${v}${unit}`} tick={AXIS} tickLine={false} axisLine={false} width={52} />
+              <Tooltip
+                cursor={{ fill: 'var(--mute-soft)', opacity: 0.6 }}
+                isAnimationActive={false}
+                content={({ active, label }) => {
+                  const bar = bars.find((b) => b.year === Number(label))
+                  if (!active || !bar) return null
+                  const rate = bar.value !== null && bar.target ? [{ name: '달성률', text: `${((bar.value / bar.target) * 100).toFixed(1)}%` }] : []
+                  return <Pop title={`${bar.year}년`} note={bar.note} lines={[{ name: '실적', text: say(bar.value) }, ...(bar.target === null ? [] : [{ name: '목표', text: say(bar.target) }]), ...rate]} />
+                }}
+              />
+              <Bar
+                dataKey="value"
+                maxBarSize={56}
+                isAnimationActive={false}
+                shape={(p) => {
+                  const { x, y, width, height: h } = p
+                  const payload = p.payload as YearBar | undefined
+                  // 막대와 같은 눈금으로 목표의 높이를 구한다
+                  const goal = payload?.target && payload.value ? y + h - (h * payload.target) / payload.value : null
+                  return (
+                    <g>
+                      <path d={`M${x},${y + h}v${-Math.max(0, h - 4)}q0,-4 4,-4h${width - 8}q4,0 4,4v${Math.max(0, h - 4)}z`} fill={payload?.year === year ? 'var(--brand)' : 'var(--below)'} />
+                      <text x={x + width / 2} y={h > 28 ? y + 18 : y - 8} textAnchor="middle" fontSize={12} fontWeight={650} fill={h > 28 && payload?.year === year ? 'var(--surface)' : 'var(--ink)'}>
+                        {say(payload?.value)}
+                      </text>
+                      {goal !== null && <line x1={x - 8} x2={x + width + 8} y1={goal} y2={goal} stroke="var(--ink)" strokeWidth={2} />}
+                    </g>
+                  )
+                }}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
     </div>
   )
 }
 
-/** 목표가 있는 지표를 상태별로 나눈 비율. 이름과 개수는 바로 위의 카드에 있다 */
-export function StatusMixBar({ parts }: { parts: { name: string; tone: string; count: number }[] }) {
-  const all = parts.reduce((n, p) => n + p.count, 0)
-  let from = 0
+/** 지난 흐름을 보여주는 작은 선. 마지막 점이 고른 연도다. alone: 그해가 진행 중이면 지난해와 잇지 않는다 */
+export function Spark({ values, alone }: { values: (number | null)[]; alone: boolean }) {
+  const known = values.flatMap((v, i) => (v === null ? [] : [{ v, i }]))
+  if (known.length < 2) return <div className="h-7" />
+  const [low, high] = [Math.min(...known.map((k) => k.v)), Math.max(...known.map((k) => k.v))]
+  const points = known.map(({ v, i }) => [4 + (i / (values.length - 1)) * 92, high === low ? 14 : 23 - ((v - low) / (high - low)) * 18] as const)
+  const [x, y] = points.at(-1)!
   return (
-    <svg className="mix" width="100%" height="12" aria-hidden="true">
-      {parts
-        .filter((p) => p.count)
-        .map((p) => {
-          const x = from
-          from += (p.count / all) * 100
-          return (
-            <rect key={p.name} className={p.tone} x={`${x}%`} width={`${(p.count / all) * 100}%`} height="12">
-              <title>{`${p.name} ${p.count}개`}</title>
-            </rect>
-          )
-        })}
+    <svg className="block h-7 w-full overflow-visible text-brand" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points={(alone ? points.slice(0, -1) : points).map((p) => p.join()).join(' ')} fill="none" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.55" vectorEffect="non-scaling-stroke" />
+      <line x1={x} x2={x} y1={y} y2={y} stroke="currentColor" strokeWidth="6" strokeOpacity={alone ? 0.45 : 1} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   )
 }

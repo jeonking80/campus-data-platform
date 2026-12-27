@@ -161,8 +161,11 @@ def test_rel05_versions_are_fixed():
     package = json.loads(licenses.read("web/package.json"))
     for name, version in {**package["dependencies"], **package["devDependencies"], **package["overrides"]}.items():
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), name
-    for path, p in json.loads(licenses.read("web/package-lock.json"))["packages"].items():
-        assert not path or (p["integrity"] and p["license"]), path
+    packages = json.loads(licenses.read("web/package-lock.json"))["packages"]
+    for path, p in packages.items():
+        # 다른 패키지의 압축 파일 안에 함께 든 것은 그 파일의 해시로 고정된다
+        holder = packages[path.rsplit("/node_modules/", 1)[0]] if p.get("inBundle") else p
+        assert not path or (holder["integrity"] and p["license"]), path
     ci = licenses.read(".github/workflows/ci.yml")
     assert re.findall(r"uv run (?!.*--locked).*", ci) == [] and "npm install" not in ci and "composer update" not in ci
     assert set(re.findall(r"runs-on: (\S+)", ci)) == {"ubuntu-24.04"}

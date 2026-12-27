@@ -31,6 +31,23 @@ export const REASONS: Record<string, string> = {
   FOREIGN_CONFLICT: '내·외국인 구분이 다름',
 }
 
+/** 사유마다 원천에서 고칠 것 */
+export const FIXES: Record<string, string> = {
+  REQUIRED_MISSING: '비어 있는 칸을 채웁니다.',
+  TYPE_INVALID: '숫자나 날짜의 형식을 맞춥니다.',
+  RANGE_INVALID: '허용한 범위의 값인지 확인합니다.',
+  CODE_UNMAPPED: '코드표에 있는 코드로 바꾸거나 새 코드를 등록합니다.',
+  DUPLICATE_EXACT: '같은 내용이 두 번 들어왔습니다. 한 줄은 집계에 쓰므로 나머지를 지웁니다.',
+  DUPLICATE_CONFLICT: '같은 번호에 값이 다릅니다. 맞는 줄만 남깁니다.',
+  STUDENT_NOT_FOUND: '학사 시스템에 없는 학번입니다. 학번을 확인합니다.',
+  COMPANY_NOT_FOUND: "'기업' 시트에 없는 기업번호입니다. 기업을 추가하거나 번호를 고칩니다.",
+  REFERENCE_NOT_FOUND: '가리키는 과정이나 프로그램이 있는지 확인합니다.',
+  PARENT_QUARANTINED: '연결된 행의 오류를 고치면 함께 풀립니다.',
+  PERIOD_INVALID: '시작일과 종료일의 순서를 확인합니다.',
+  YEAR_MISMATCH: '날짜와 연도가 맞는지 확인합니다.',
+  FOREIGN_CONFLICT: '학사 시스템의 내·외국인 구분과 맞춥니다.',
+}
+
 export const TABLES: Record<string, string> = {
   DEPT: '학과',
   PROFESSOR: '교수',

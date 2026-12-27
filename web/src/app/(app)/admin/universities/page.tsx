@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { ActionForm } from '@/components/action-form'
-import { PageHead } from '@/components/page-head'
 import { Table } from '@/components/table'
+import { TipRow } from '@/components/tip'
 import { universities } from '@/lib/admin'
 import { UNIVERSITIES } from '@/lib/roles'
 import { SIDO } from '@/lib/students'
@@ -28,10 +28,12 @@ export default async function Universities() {
   const found = await open(UNIVERSITIES, async (db, user) => ({ list: await universities(db), demo: user.demo }))
   if (!found) return null
   return (
-    <>
-      <PageHead title={UNIVERSITIES.name} lead="플랫폼을 함께 쓰는 대학을 관리합니다." />
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3.5 lg:grid-cols-[minmax(0,1fr)_340px]">
       <section className="section-card" aria-labelledby="list">
-        <h2 id="list">등록한 대학</h2>
+        <h1 className="sr-only">{UNIVERSITIES.name}</h1>
+        <h2 id="list" className="mb-3">
+          등록한 대학
+        </h2>
         <Table name="등록한 대학" head={['번호', '코드', '이름', '지역', '로그인 서버']}>
           {found.list.map((u) => (
             <tr key={u.university_id}>
@@ -43,22 +45,28 @@ export default async function Universities() {
             </tr>
           ))}
         </Table>
-        {found.list.map((u) => (
-          <details key={u.university_id}>
-            <summary>{u.name} 바꾸기</summary>
-            <ActionForm action={editUniversity} submit="저장" disabled={found.demo} label={`${u.name} 바꾸기`}>
-              <input type="hidden" name="id" value={u.university_id} />
-              <label>
-                이름
-                <input key={u.name} name="name" defaultValue={u.name} maxLength={50} required />
-              </label>
-              <Region key={u.sido_code} chosen={u.sido_code} />
-            </ActionForm>
-          </details>
-        ))}
+        <div className="edits">
+          {found.list.map((u) => (
+            <details key={u.university_id}>
+              <summary className="button small">{u.name} 바꾸기</summary>
+              <ActionForm action={editUniversity} submit="저장" disabled={found.demo} label={`${u.name} 바꾸기`}>
+                <input type="hidden" name="id" value={u.university_id} />
+                <label>
+                  이름
+                  <input key={u.name} name="name" defaultValue={u.name} maxLength={50} required />
+                </label>
+                <Region key={u.sido_code} chosen={u.sido_code} />
+              </ActionForm>
+            </details>
+          ))}
+        </div>
       </section>
-      <section className="section-card" aria-labelledby="add">
-        <h2 id="add">새 대학 등록</h2>
+      <section className="section-card stack" aria-labelledby="add">
+        <div className="card-head">
+          <TipRow id="add" tip="번호와 코드는 데이터 수집 설정과 같아야 하고, 등록한 뒤에는 바꿀 수 없습니다. 대학을 등록하면 SSO 설정과 첫 대학 관리자를 이어서 등록하세요. 지표는 데이터를 수집해 게시한 뒤에 보입니다.">
+            <h2 id="add">새 대학 등록</h2>
+          </TipRow>
+        </div>
         <ActionForm action={addUniversity} submit="등록" disabled={found.demo} label="새 대학 등록">
           <label>
             번호
@@ -74,8 +82,7 @@ export default async function Universities() {
           </label>
           <Region />
         </ActionForm>
-        <p className="help">번호와 코드는 데이터 수집 설정과 같아야 하고, 등록한 뒤에는 바꿀 수 없습니다. 대학을 등록하면 SSO 설정과 첫 대학 관리자를 이어서 등록하세요. 지표는 데이터를 수집해 게시한 뒤에 보입니다.</p>
       </section>
-    </>
+    </div>
   )
 }

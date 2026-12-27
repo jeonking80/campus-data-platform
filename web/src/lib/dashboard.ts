@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg'
-import type { MetricCode, Row } from './metrics'
+import { Metrics, type Row } from './metrics'
 
 export const SOURCES: Record<string, string> = {
   HAKSA: '학사',
@@ -50,35 +50,4 @@ export async function metrics(db: PoolClient): Promise<Metrics> {
      ${CURRENT} and segment = '*' order by department_key`,
   )
   return new Metrics(rows)
-}
-
-export class Metrics {
-  constructor(readonly rows: Row[]) {}
-
-  get version(): number | undefined {
-    return this.rows[0]?.formula_version
-  }
-
-  /** 최근 연도부터 */
-  get years(): number[] {
-    return [...new Set(this.rows.map((r) => r.ref_year))].filter((y) => y > 0).sort((a, b) => b - a)
-  }
-
-  /** 큰 숫자로 보여줄 범위. 대학 전체를 볼 수 없는 교수는 소속 학과 */
-  get scope(): { key: string; name: string | null } {
-    const row = this.rows.find((r) => r.department_key === '*') ?? this.rows[0]
-    return { key: row?.department_key ?? '*', name: row?.department_name ?? null }
-  }
-
-  row(code: MetricCode, year: number, department = this.scope.key): Row | undefined {
-    return this.rows.find((r) => r.metric_code === code && r.ref_year === year && r.department_key === department)
-  }
-
-  /** 이 지표들 가운데 하나라도 행이 있는 학과. 행이 없는 연도에는 비어 있다 */
-  departments(codes: MetricCode[], year: number): { key: string; name: string }[] {
-    const found = new Map<string, string>()
-    for (const r of this.rows)
-      if (r.ref_year === year && r.department_key !== '*' && (codes as string[]).includes(r.metric_code)) found.set(r.department_key, r.department_name ?? r.department_key)
-    return [...found].map(([key, name]) => ({ key, name }))
-  }
 }

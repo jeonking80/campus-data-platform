@@ -21,19 +21,22 @@ for (const [user, universities] of [[OPERATOR, [1, 2]], [GAON, [1]], [NURI, [2]]
     await as(user)
     for (const day of ['2026-12-20', '2026-12-19', '2026-12-18']) {
       await page.goto(`/operations?day=${day}`)
-      await expect(page.getByRole('region', { name: /원천별 실행 표$/ })).toHaveCount(universities.length)
+      await expect(page.getByRole('region', { name: /실행 기록 표$/, includeHidden: true })).toHaveCount(universities.length)
+      const many = universities.length > 1
+      const first = (await table(page, '원천별 상태 표')).slice(1).map((r) => (many ? r : [NAMES[universities[0]], ...r]))
       for (const id of universities) {
         const runs = await expected(id, day)
-        const main = (await table(page, `${NAMES[id]} 원천별 실행 표`)).slice(1)
-        const older = (await table(page, `${NAMES[id]} 이전 실행 표`)).slice(1)
-        expect([...main, ...older].map((r) => r.at(-1)).sort()).toEqual([...runs.keys()].sort())
-        // 원천마다 마지막 실행과 게시에 쓴 실행은 접지 않는다
+        const all = (await table(page, `${NAMES[id]} 실행 기록 표`)).slice(1)
+        expect(all.map((r) => r.at(-1)).sort()).toEqual([...runs.keys()].sort())
+        // 첫 화면의 표에는 원천마다 그날의 마지막 실행 하나만 있다
+        const shown = first.filter((r) => r[0] === NAMES[id])
+        expect(shown).toHaveLength(new Set([...runs.values()].map((r) => r.source_code)).size)
         for (const source of Object.keys(SOURCES)) {
           const own = [...runs.values()].filter((r) => r.source_code === source).sort((a, b) => b.started_at - a.started_at || (b.run_id > a.run_id ? 1 : -1))
-          expect(main.map((r) => r.at(-1))).toEqual(expect.arrayContaining(own.filter((r, i) => i === 0 || r.published).map((r) => r.run_id)))
-          for (const r of own.filter((r, i) => i > 0 && !r.published)) expect(older.map((o) => o.at(-1))).toContain(r.run_id)
+          const last = own[0]
+          if (last) expect(shown.find((r) => r[1] === SOURCES[source as keyof typeof SOURCES])?.slice(3)).toEqual([format(last.valid_count), format(last.quarantined_count), all.find((r) => r.at(-1) === last.run_id)?.[7]])
         }
-        for (const cells of [...main, ...older]) {
+        for (const cells of all) {
           const [name, status, read, valid, quarantined, reread, balance, carried, started, seconds, run] = cells
           const r = runs.get(run)
           expect(name).toBe(SOURCES[r.source_code as keyof typeof SOURCES] + (r.published ? '게시에 사용' : ''))
@@ -58,13 +61,16 @@ for (const [user, universities] of [[OPERATOR, [1, 2]], [GAON, [1]], [NURI, [2]]
 
 test('WEB-04 어제부터 격리 중인 행, 다시 읽은 중복, 나중에 실패한 실행을 보여준다', async ({ page, as }) => {
   await as(OPERATOR, '/operations')
-  const rows = (await table(page, '가온대학교 원천별 실행 표')).map((r) => r.slice(0, 8).join('|'))
+  const rows = (await table(page, '가온대학교 실행 기록 표')).map((r) => r.slice(0, 8).join('|'))
   expect(rows.find((r) => r.startsWith('성적'))).toMatch(/\|2\|7\|맞음\|1$/)
   expect(rows).toContain('취업 등록|실패: 원천에 접속하지 못함|–|–|–|–|–|–')
   expect(rows.find((r) => r.startsWith('산학협력 실적|중단'))).toContain('|1,234|1,200|34|0|맞음|')
   await page.goto('/operations?day=2026-12-19')
-  await page.getByText('이전 실행 1건 보기').click()
-  await expect(page.getByRole('region', { name: '가온대학교 이전 실행 표' })).toBeVisible()
+  // 걸린 시간과 실행 번호는 첫 화면에 두지 않고 '실행 기록 전체'에만 있다
+  await expect(page.getByRole('columnheader', { name: '걸린 시간' })).toHaveCount(0)
+  await page.getByRole('tab', { name: '실행 기록 전체' }).click()
+  await expect(page.getByRole('region', { name: '가온대학교 실행 기록 표' })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '걸린 시간' })).toHaveCount(2)
 })
 
 test('WEB-04 취업 등록은 조사연도별로도 맞고, 기록이 없으면 0이 아니라 기록 없음이다', async ({ page, as }) => {
@@ -91,28 +97,28 @@ test('격리 사유의 합이 실행의 격리 건수와 같고, 원래 값은 �
   await as(GAON, '/operations')
   const [, ...reasons] = await table(page, '격리 사유 표')
   expect(reasons).toEqual([
-    ['가온대학교', '취업 등록', '–', '똑같은 중복', '원인', '3'],
-    ['가온대학교', '성적', 'SCORE', '범위를 벗어남', '원인', '3'],
-    ['가온대학교', '취업 등록', 'STUDENT_NO', '없는 학번', '원인', '1'],
-    ['가온대학교', '현장실습', '–', '연결할 행이 격리됨', '파생', '34'],
+    ['취업 등록', '–', '똑같은 중복', '원인', '3'],
+    ['성적', 'SCORE', '범위를 벗어남', '원인', '3'],
+    ['취업 등록', 'STUDENT_NO', '없는 학번', '원인', '1'],
+    ['현장실습', '–', '연결할 행이 격리됨', '파생', '34'],
   ])
   await page.goto('/operations?day=2026-12-19')
   const total = (await table(page, '격리 사유 표')).slice(1).reduce((n, r) => n + count(r.at(-1)), 0)
-  const checked = (await table(page, '가온대학교 원천별 실행 표')).slice(1)
-  expect(total).toBe(checked.reduce((n, r) => n + count(r[4]) + count(r[7]), 0))
+  const checked = (await table(page, '원천별 상태 표')).slice(1)
+  expect(total).toBe(checked.reduce((n, r) => n + count(r[3]) + count(r[4]), 0))
   expect(total).toBe(111)
   const items = (await table(page, '격리한 행 표')).slice(1)
   expect(items).toHaveLength(100)
-  await expect(page.locator('details').last()).toContainText('전체 111행 가운데 100행까지만 보여줍니다.')
+  await expect(page.getByRole('tabpanel', { name: '격리한 행' })).toContainText('전체 111행 가운데 100행')
   // 원인을 먼저 보여준다
-  expect(items.slice(0, 6).map((r) => r[4])).not.toContain('연결할 행이 격리됨')
+  expect(items.slice(0, 6).map((r) => r[3])).not.toContain('연결할 행이 격리됨')
   expect(await page.content()).not.toContain('2022010001')
 })
 
 test('게시하지 않고 지나간 날과 게시한 뒤 다시 처리한 날도 격리 목록이 있다', async ({ page, as }) => {
   for (const day of ['2026-12-19', '2026-12-18']) {
     await as(GAON, `/operations?day=${day}`)
-    const runs = (await table(page, '가온대학교 원천별 실행 표')).slice(1).map((r) => [r[0]!.replace('게시에 사용', ''), r[4], r[7]])
+    const runs = (await table(page, '원천별 상태 표')).slice(1).map((r) => [r[0], r[3], r[4]])
     expect(runs).toEqual([['학사', '0', '0'], ['성적', '2', '0'], ['LMS', '0', '0'], ['LMS 이수·비교과', '0', '0'], ['취업 등록', '4', '0'], ['산학협력 실적', '105', '0']])
     expect((await table(page, '격리 사유 표')).slice(1).map((r) => r.at(-1))).toEqual(['3', '2', '1', '105'])
     await expect(page.locator('.empty')).toHaveCount(0)
@@ -133,7 +139,7 @@ test('모든 대학의 원인을 먼저 보여주고, 행이 적으면 전체 �
   expect(items).toHaveLength(100)
   expect(items.filter((r) => r[0] === '누리대학교')).toHaveLength(2)
   await as(NURI, '/operations?day=2026-12-19')
-  await expect(page.locator('details').last()).toContainText('전체 2행입니다.')
+  await expect(page.getByRole('tabpanel', { name: '격리한 행' })).toHaveText(/전체 2행$/)
 })
 
 test('게시 상태에 대학마다 보이는 기준일과 실패한 원천이 있다', async ({ page, as }) => {
