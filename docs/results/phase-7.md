@@ -93,6 +93,7 @@
 ## 두 번째 작업: 음성으로 묻고 듣기
 
 - 실행일: 2026-12-27
+- 커밋: `4b5f5de`, [CI 통과](https://github.com/jeonking80/campus-data-platform/actions/runs/52065836104)
 - 환경: 로컬과 CI의 Chromium 159. 음성 인식과 목소리는 흉내 낸 객체
 
 ### 만든 것
