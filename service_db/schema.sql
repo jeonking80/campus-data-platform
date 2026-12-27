@@ -89,6 +89,29 @@ create table svc.change_log (
   before        jsonb,                              -- 바뀐 열만
   after         jsonb
 );
+-- AI가 찾는 규정과 지표 정의. service_db/regulations.toml을 설치할 때마다 새로 넣으며 앱은 읽기만 한다.
+create table svc.regulation_doc (
+  university_id int references svc.university,      -- NULL: 모든 대학이 함께 보는 문서
+  title    text not null,
+  location text not null,                           -- 장이나 조항. 답변의 근거로 보인다
+  keywords text not null,                           -- 본문과 다른 말로 물어도 찾도록 적어 둔 같은 뜻의 말
+  body     text not null check (length(body) <= 3000),
+  unique nulls not distinct (university_id, title, location)
+);
+-- 한 사람이 하루에 AI에 물은 횟수. 한도는 여기에만 있고, 앱은 0에서 시작하거나 줄일 수 없다.
+create table svc.ai_usage (
+  user_id       int not null references svc.user_account on delete cascade,
+  university_id int not null references svc.university,
+  day           date not null default (now() at time zone 'Asia/Seoul')::date,
+  questions     int not null default 1 check (questions <= 30),
+  primary key (user_id, day)
+);
+create function svc.count_question() returns trigger language plpgsql as $$
+begin
+  new.questions := old.questions + 1;
+  return new;
+end $$;
+create trigger count_question before update on svc.ai_usage for each row execute function svc.count_question();
 
 -- ── 3. 슬롯 테이블 (학생 상세) ──────────────────────────────────
 create table svc.department (
@@ -362,6 +385,11 @@ create policy app_read on svc.access_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()));
 create policy app_read on svc.change_log for select to app_user using (
   (select svc.ctx_role()) = 'UNIV_ADMIN' and university_id = (select svc.ctx_university()) or (select svc.ctx_role()) = 'PLATFORM_ADMIN' and for_platform);
+create policy app_read on svc.regulation_doc for select to app_user using (
+  (select svc.ctx_university()) is not null and (university_id is null or university_id = (select svc.ctx_university())));
+create policy app_own on svc.ai_usage for all to app_user
+  using (user_id = (select svc.ctx_user()) and university_id = (select svc.ctx_university()))
+  with check (user_id = (select svc.ctx_user()) and university_id = (select svc.ctx_university()));
 
 -- ── 6. 허용된 SECURITY DEFINER 함수 12개 ─────────────────────────
 -- 로그인 전에는 문맥이 없어 관리 테이블이 0행이므로, 로그인에 필요한 것만 함수로 내준다.
@@ -550,3 +578,6 @@ grant select, insert, update, delete on svc.release, svc.published_university, s
 grant select, insert, update on svc.university, svc.sso_config, svc.user_account to app_user;
 grant select, insert on svc.access_log to app_user;
 grant select on svc.change_log to app_user;
+grant select on svc.regulation_doc to app_user;
+-- 날짜와 횟수는 앱이 정하지 않는다. 횟수를 고치면 무엇을 적든 트리거가 1을 더한다
+grant select, insert (user_id, university_id), update (questions) on svc.ai_usage to app_user;

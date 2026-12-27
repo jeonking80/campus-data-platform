@@ -178,10 +178,10 @@ flowchart LR
 | 원본·정제 저장소 | SeaweedFS (S3 호환) | MinIO 커뮤니티판은 2026년 저장소가 보관 처리되어 제외 |
 | 정제 | AWS Glue 5.0 로컬 이미지 + PySpark | AWS가 제공하는 이미지로 Glue 작업을 로컬에서 실행 |
 | 집계 조회 | DuckDB | 서버 없이 Parquet을 SQL로 조회. 이 데이터 규모에 적합하고 메모리 부담이 작음 |
-| 서비스 DB | PostgreSQL (공개 데모는 Neon) | 행 수준 보안, 벡터 검색을 한 DB에서 해결 |
+| 서비스 DB | PostgreSQL (공개 데모는 Neon) | 행 수준 보안, 문서 검색을 한 DB에서 해결 |
 | 웹·API | Next.js, TypeScript (공개 데모는 Vercel) | 화면과 API를 함께 무료로 배포 |
 | 인증 | Keycloak, OIDC | 대학별 로그인 서버를 분리해 SSO를 재현 |
-| AI | LLM API, pgvector | 공급자를 바꿀 수 있게 분리하고, 문서 검색은 서비스 DB에서 처리 |
+| AI | LLM API, PostgreSQL 키워드 검색 | 주소와 모델을 환경 변수로 바꿀 수 있게 하고, 문서 검색은 서비스 DB에서 처리 |
 | 음성 | 브라우저 내장 음성 기능, 로컬 시연은 공개 음성 인식 모델 | 추가 비용 없음 |
 | 인프라 코드 | Docker Compose, Terraform | 로컬 실행과 AWS 구성안을 각각 코드로 관리 |
 

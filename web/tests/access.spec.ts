@@ -149,6 +149,7 @@ test('화면의 조회는 읽기만 하고, 끝나면 권한이 남지 않는다
 
 const PAGES = [['/login?error=account', GAON], ['/dashboard', GAON], ['/dashboard?year=2025', GAON], ['/dashboard', NURI], ['/dashboard', { ...GAON, issuer: 'demo:EMPTY' }], ['/none', GAON], ['/operations', OPERATOR], ['/operations?day=2026-12-19', GAON], ['/operations', CAREER], ['/students', CAREER], ['/students', PROFESSOR], ['/students', STUDENT], ['/students', GAON], ['/students', { ...GAON, issuer: 'demo:EMPTY' }], ['/dashboard', PROFESSOR],
   ['/industry', PROJECT], ['/industry', NURI], ['/industry?year=2024', GAON], ['/industry', CAREER], ['/industry/WEIGHTED_EMP_RATE', GAON], ['/industry/INTERN_COMPLETION_RATE', PROJECT], ['/industry/upload', PROJECT], ['/industry/upload', GAON],
+  ['/ai', GAON], ['/ai', STUDENT],
   ['/admin/universities', PLATFORM], ['/admin/universities', REAL_PLATFORM], ['/admin/sso', REAL_PLATFORM], ['/admin/accounts', REAL_PLATFORM], ['/admin/changes', REAL_PLATFORM], ['/admin/accounts', GAON], ['/admin/accounts', REAL_ADMIN], ['/admin/accounts/ID', REAL_ADMIN], ['/admin/access', GAON], ['/admin/access?student=x', GAON], ['/admin/changes', GAON], ['/admin', CAREER]] as const
 for (const [path, user] of PAGES)
   for (const colorScheme of ['light', 'dark'] as const)
@@ -170,10 +171,10 @@ test('NEO-05 브라우저로 보내는 것에 비밀값과 서버 코드가 없�
   // 끝까지 받은 응답만 모은다. 도중에 끊긴 응답의 본문은 기다려도 오지 않는다
   page.on('requestfinished', (request) => bodies.push(request.response().then(async (r) => JSON.stringify(r?.headers()) + (await r?.text().catch(() => '')))))
   await as(GAON)
-  for (const path of ['/dashboard', '/operations', '/admin/accounts', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
+  for (const path of ['/dashboard', '/operations', '/ai', '/admin/accounts', '/login']) await page.goto(path, { waitUntil: 'networkidle' })
   const received = await Promise.all(bodies)
   const { password, username, port } = new URL(process.env.DATABASE_URL as string)
-  const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup', 'postgresql://', `127.0.0.1:${port}`, 'demo:GAON']
+  const secrets = [password, username, process.env.SESSION_SECRET as string, 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup', 'postgresql://', 'fake-llm-key-for-test', 'LLM_API_KEY', 'suppressed가 true', `127.0.0.1:${port}`, 'demo:GAON']
   const built = files('.next/static').map((f) => readFileSync(f, 'utf8'))
   expect(built.length).toBeGreaterThan(5)
   expect(received.length).toBeGreaterThan(5)
@@ -195,5 +196,5 @@ test('NEO-05 저장소에 비밀값이 없다', () => {
   expect(git('grep', '-lE', '-e', '-----BEGIN [A-Z ]*PRIVATE KEY', '-e', '(AKIA|ASIA)[0-9A-Z]{16}', '-e', 'npg_[A-Za-z0-9]{8}', '-e', 'postgres(ql)?://[^:/ ]+:[A-Za-z0-9]{8,}@')).toBe('')
   // 이 컴퓨터에서 실제로 쓰는 값
   for (const file of ['../.env', '.env.local'].filter(existsSync))
-    for (const value of readFileSync(file, 'utf8').split('\n').filter((l) => !l.startsWith('APP_URL=')).map((l) => l.slice(l.indexOf('=') + 1)).filter((v) => v.length >= 16)) expect(git('grep', '-lF', '-e', value), file).toBe('')
+    for (const value of readFileSync(file, 'utf8').split('\n').filter((l) => !/^(APP_URL|LLM_BASE_URL|LLM_MODEL)=/.test(l)).map((l) => l.slice(l.indexOf('=') + 1)).filter((v) => v.length >= 16)) expect(git('grep', '-lF', '-e', value), file).toBe('')
 })

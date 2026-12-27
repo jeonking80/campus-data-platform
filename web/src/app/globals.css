@@ -112,6 +112,17 @@ fieldset:disabled { opacity: 0.6; }
 .wide { min-width: 20rem; white-space: normal; }
 .plain-list { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; padding: 0; list-style: none; }
 
+.ask { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 8px; }
+.ask div { flex: 1 1 320px; display: grid; gap: 4px; font-size: 0.8125rem; color: var(--muted); }
+.ask textarea { font: inherit; width: 100%; padding: 8px 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; resize: vertical; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.chips .button { text-align: left; }
+.reply { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.reply h2, .reply ul { margin: 0; }
+.reply ul { padding-left: 20px; }
+.said { max-width: 80ch; white-space: pre-line; }
+.passage { min-width: 24rem; white-space: pre-wrap; }
+
 details { margin-top: 12px; }
 summary { padding: 8px 0; cursor: pointer; color: var(--link); }
 

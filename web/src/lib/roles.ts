@@ -15,6 +15,7 @@ export const INDUSTRY = { href: '/industry', name: '산학협력 성과' }
 export const UPLOAD = { href: '/industry/upload', name: '실적 파일 올리기' }
 export const OPERATIONS = { href: '/operations', name: '데이터 운영' }
 export const STUDENTS = { href: '/students', name: '학생 관리' }
+export const AI = { href: '/ai', name: 'AI 분석' }
 export const MINE = { href: '/students', name: '내 정보' }
 export const ADMIN = { href: '/admin', name: '시스템 관리' }
 
@@ -26,15 +27,15 @@ export function screens(role: Role): Screen[] {
     case 'STUDENT':
       return [MINE]
     case 'UNIV_ADMIN':
-      return [DASHBOARD, INDUSTRY, OPERATIONS, ADMIN]
+      return [DASHBOARD, INDUSTRY, OPERATIONS, AI, ADMIN]
     case 'PROJECT_STAFF':
-      return [DASHBOARD, INDUSTRY, STUDENTS]
+      return [DASHBOARD, INDUSTRY, STUDENTS, AI]
     case 'DATA_OPERATOR':
       return [OPERATIONS]
     case 'PLATFORM_ADMIN':
       return [ADMIN]
     default:
-      return [DASHBOARD, STUDENTS]
+      return [DASHBOARD, STUDENTS, AI]
   }
 }
 

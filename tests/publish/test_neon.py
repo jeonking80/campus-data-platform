@@ -387,6 +387,8 @@ def test_pub40_refused(world, local, empty):
     look(empty.url, "drop table public.orders")
     prepare(empty, None, ALL)
     prepare(empty, None, ALL)                          # 여러 번 실행해도 된다
+    docs = "select * from svc.regulation_doc order by university_id, title, location"
+    assert look(empty.url, docs) == world.sql(docs) != []
     look(empty.url, "comment on schema svc is 'old'")
     with pytest.raises(service_db.SchemaChanged):
         prepare(empty, None, ALL)

@@ -2,6 +2,8 @@
 구조가 바뀌었으면 --reset을 붙인다. 게시한 데이터를 모두 지우고 새로 만든다. 체험 로그인에 쓸 계정은 --demo로 만든다. 공개 데모의 DB는 --neon을 붙인다"""
 import argparse
 import hashlib
+import re
+import tomllib
 
 import psycopg
 from psycopg import sql
@@ -30,6 +32,28 @@ def universities(univs):
     """[(SQL, 값들)]. 처음 한 번만 넣는다. 그 뒤로는 시스템 관리 화면에서 바꾼 것을 덮어쓰지 않는다"""
     return [("""insert into svc.university values (%s, %s, %s, %s)
                 on conflict (university_id) do nothing""", (u.id, u.code, u.name, u.sido)) for u in univs]
+
+
+def definitions(sections):
+    """지표 정의서의 절. [(장과 절의 이름, 본문)]. 절이 없거나 이름이 겹치면 오류"""
+    text = (settings.ROOT / "docs" / "02_metric-definitions.md").read_text(encoding="utf-8")
+    chapter, found = "", []
+    for mark, name, body in re.findall(r"^(##|###) (.+)\n((?:(?!##).*\n?)*)", text, re.M):
+        if mark == "##":
+            chapter, _, name = name.partition(". ")
+        found.append((name, f"{chapter}장 {name}", re.sub(r"\]\([^)]*\)", "]", body).strip()))
+    names = [name for name, _, _ in found]
+    if wrong := [s for s in sections if names.count(s) != 1]:
+        raise ValueError(f"지표 정의서에서 한 번만 나오는 절이 아닙니다: {', '.join(wrong)}")
+    return [found[names.index(s)][1:] for s in sections]
+
+
+def regulations(univs):
+    """[(SQL, 값들)]. AI가 찾는 규정과 지표 정의. 파일이 원본이므로 실행할 때마다 모두 바꾼다"""
+    found, ids = tomllib.loads((FOLDER / "regulations.toml").read_text(encoding="utf-8")), {u.code: u.id for u in univs}
+    rows = [(None, "지표 정의서", location, d["keywords"], body) for d, (location, body) in zip(found["definition"], definitions([d["section"] for d in found["definition"]]))]
+    rows += [(ids[r["university"]], r["title"], r["location"], r["keywords"], r["body"]) for r in found["regulation"] if r["university"] in ids]
+    return [("delete from svc.regulation_doc", ()), *[("insert into svc.regulation_doc values (%s, %s, %s, %s, %s)", row) for row in rows]]
 
 
 def accounts(univs):
@@ -88,7 +112,7 @@ def prepare(admin, name, passwords, univs, reset=False):
         if not found or reset:
             con.execute(schema)
             con.execute(sql.SQL("comment on schema svc is {}").format(sql.Literal(digest)))
-        for query, params in universities(univs):
+        for query, params in universities(univs) + regulations(univs):
             con.execute(query, params)
 
 

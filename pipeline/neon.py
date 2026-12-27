@@ -95,7 +95,7 @@ def prepare(neon, password, univs, reset=False, demo=False):
     if state["made"] != "t" or reset:
         # 요청에는 문장을 하나씩만 담을 수 있어 여러 문장인 파일은 DO 안에서 실행한다
         work += [f"do $do$ begin execute $file${schema}$file$; execute 'comment on schema svc is ''{digest}'''; end $do$"]
-    work += service_db.universities(univs)
+    work += service_db.universities(univs) + service_db.regulations(univs)
     if demo:
         work += service_db.accounts(univs)
     neon.run(*work)

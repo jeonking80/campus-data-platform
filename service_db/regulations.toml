@@ -1,0 +1,98 @@
+# AI 분석 화면이 찾는 문서. 설치할 때마다 svc.regulation_doc을 이 내용으로 바꾼다 (pipeline/service_db.py).
+# keywords: 본문과 다른 말로 물어도 찾도록 적은 같은 뜻의 말. 띄어 쓴 말마다 따로 비교한다.
+
+# ── 모든 대학 공통: 지표 정의서의 절. 본문은 docs/02_metric-definitions.md에서 읽는다 ──
+[[definition]]
+section = "연도와 기준일"
+keywords = "졸업연도 학년도 조사기준일 데이터기준일 잠정 진행중 언제 기간 연도구분"
+
+[[definition]]
+section = "대상"
+keywords = "재학생 휴학생 수료생 원소속 분모대상 대상학생"
+
+[[definition]]
+section = "졸업자 1명의 상태 정하기"
+keywords = "진학자 대학원 입대 군대 외국인 유학생 미상 미등록 취업불가능자 제외인정자 상태판정"
+
+[[definition]]
+section = "산식"
+keywords = "취업률 계산 계산식 공식 분자 분모 취업대상자 진학자 대학원 진학 입대 제외 정주율 가중취업률"
+
+[[definition]]
+section = "지역 구분"
+keywords = "지역내 지역외 근무지 사업장 소재지 본사 해외취업"
+
+[[definition]]
+section = "공식 기준과 비교"
+keywords = "취업통계연보 교육부 공식통계 차이 유지취업률 의료급여 프리랜서 창업"
+
+[[definition]]
+section = "교육 지표"
+keywords = "교육이수율 이수율 비교과 참여율 LMS 온라인교육 수강 진도율 중도포기"
+
+[[definition]]
+section = "산학협력 지표"
+keywords = "참여기업 협약 현장실습 수료율 이수학생비율 기업수"
+
+[[definition]]
+section = "현장실습 가중치"
+keywords = "실습기간 주수 4주 8주 12주 인정비율 가중이수학생 표준현장실습학기제"
+
+[[definition]]
+section = "참여 학생과 미참여 학생의 취업률"
+keywords = "참여여부 미참여 집단비교 실습효과 인과"
+
+[[definition]]
+section = "목표 달성률과 증가율"
+keywords = "사업목표 달성률 증가율 전년비교 미달 미달주의 기준연도"
+
+[[definition]]
+section = "상태"
+keywords = "계산불가 비공개 표시 이유"
+
+[[definition]]
+section = "칸을 숨기는 규칙"
+keywords = "비공개 소수집단 개인정보 숨김 인원적은 학과"
+
+# ── 대학별 규정. 이 프로젝트가 만든 가상의 규정이며 실제 대학의 것이 아니다 ──
+[[regulation]]
+university = "GAON"
+title = "가온대학교 현장실습 운영 규정 (가상)"
+location = "제7조 실습지원비"
+keywords = "지원비 수당 실습비 금액 지급"
+body = "현장실습에 참여하는 학생에게 4주마다 40만원의 실습지원비를 지급한다. 중도에 포기한 학생에게는 참여한 주까지만 지급한다."
+
+[[regulation]]
+university = "GAON"
+title = "가온대학교 현장실습 운영 규정 (가상)"
+location = "제9조 학점 인정"
+keywords = "학점 인정학점 현장실습"
+body = "4주 이상 실습을 수료하면 3학점, 8주 이상이면 6학점, 12주 이상이면 9학점을 인정한다."
+
+[[regulation]]
+university = "GAON"
+title = "가온대학교 취업지원 규정 (가상)"
+location = "제5조 취업 등록 기한"
+keywords = "신고 등록기한 마감 취업사실 제출"
+body = "졸업자는 취업한 날부터 30일 안에 취업 사실을 등록한다. 학과는 매달 5일까지 등록 현황을 취업지원 부서에 제출한다."
+
+[[regulation]]
+university = "NURI"
+title = "누리대학교 현장실습 운영 규정 (가상)"
+location = "제6조 실습지원비"
+keywords = "지원비 수당 실습비 금액 지급"
+body = "현장실습에 참여하는 학생에게 4주마다 55만원의 실습지원비를 지급한다. 학교 밖 숙소를 쓰는 학생에게는 15만원을 더 지급한다."
+
+[[regulation]]
+university = "NURI"
+title = "누리대학교 현장실습 운영 규정 (가상)"
+location = "제8조 학점 인정"
+keywords = "학점 인정학점 현장실습"
+body = "4주 이상 실습을 수료하면 2학점, 8주 이상이면 5학점, 12주 이상이면 10학점을 인정한다."
+
+[[regulation]]
+university = "NURI"
+title = "누리대학교 취업지원 규정 (가상)"
+location = "제4조 취업 등록 기한"
+keywords = "신고 등록기한 마감 취업사실 제출"
+body = "졸업자는 취업한 날부터 14일 안에 취업 사실을 등록한다. 학과는 학기마다 등록 현황을 취업지원 부서에 제출한다."

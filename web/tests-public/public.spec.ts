@@ -136,6 +136,17 @@ for (const [name, menus] of [['가온대학교 대학 관리자', ['계정', '�
     expect(await page.locator('table').innerText()).toBe(before)
   })
 
+test('AI-07 공개 화면은 예시 답변임을 밝히고 보여준다', async ({ page }) => {
+  await login(page, '누리대학교 사업단 담당자')
+  await open(page, new URL('/ai', page.url()).href)
+  await expect(page.locator('.alert')).toContainText('이 주소에는 AI가 연결되어 있지 않습니다.')
+  await page.getByLabel('질문', { exact: true }).fill('올해 목표에 못 미친 사업 항목은?')
+  await page.getByRole('button', { name: '묻기' }).click()
+  const answer = page.getByRole('article', { name: '답변' })
+  await expect(answer.locator('.tag')).toHaveText('예시 답변')
+  await expect(answer.locator('.alert')).toContainText('숫자는 이 대학의 실적이 아닙니다')
+})
+
 async function session(browser: Browser, name: string): Promise<APIRequestContext> {
   const page = await browser.newPage()
   await login(page, name)
@@ -163,7 +174,7 @@ test('NEO-05 받은 파일과 머리글에 비밀값이 없고, 로그인하지 
   const received = (await Promise.all(bodies)).join()
   expect(received).toContain('격리 사유')
   for (const secret of ['postgresql://', 'app_user', 'neon.tech', 'DATABASE_URL', 'SESSION_SECRET', 'session_lookup']) expect(received.includes(secret), secret).toBe(false)
-  for (const path of ['/dashboard', '/operations', '/students', '/admin']) {
+  for (const path of ['/dashboard', '/operations', '/students', '/ai', '/admin']) {
     const answer = await request.get(path, { maxRedirects: 0 })
     expect([answer.status(), answer.headers().location]).toEqual([307, '/login'])
   }

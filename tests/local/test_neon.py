@@ -60,7 +60,7 @@ def test_neo01_every_role_sees_the_same(both, university, user):
     for run in both:
         (((slot,),), people) = run("select active_slot from svc.published_state", f"select person_key from svc.user_account where issuer in ('demo:GAON', 'demo:NURI') and university_id::text = '{university}' and role = '{user}' and person_key is not null")
         person = people[0][0] if user in ("PROFESSOR", "STUDENT") else ""
-        queries = [f"select '{t}' as name, {DIGEST.format(t)} as digest" for t in TABLES] + [f"select '{t}' as name, {SLOT_DIGEST.format(t, slot)} as digest" for t in DETAIL]
+        queries = [f"select '{t}' as name, {DIGEST.format(t)} as digest" for t in (*TABLES, "regulation_doc")] + [f"select '{t}' as name, {SLOT_DIGEST.format(t, slot)} as digest" for t in DETAIL]
         found.append((person, run(*context("app_user", university, user, person), *queries)[3:]))
     local, remote = found
     assert remote == local

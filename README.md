@@ -4,7 +4,7 @@
 
 > 모든 데이터는 가상입니다. AWS 계정과 유료 서비스를 사용하지 않습니다.
 
-**1단계(데이터 핵심)**, **2단계(첫 공개)**, **3단계(로그인과 권한)**, **4단계(산학협력)**, **5단계(Laravel 취업관리)** 를 마쳤습니다. 지금은 6단계(클라우드 설계)를 진행하고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다. 대학별 로그인 서버로 로그인해 권한에 맞는 학생만 보고, 산학협력 실적 엑셀을 올려 목표와 실적을 비교할 수 있습니다.
+**1단계(데이터 핵심)**, **2단계(첫 공개)**, **3단계(로그인과 권한)**, **4단계(산학협력)**, **5단계(Laravel 취업관리)**, **6단계(클라우드 설계)** 를 마쳤습니다. 지금은 7단계(AI와 음성)를 진행하고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다. 대학별 로그인 서버로 로그인해 권한에 맞는 학생만 보고, 산학협력 실적 엑셀을 올려 목표와 실적을 비교할 수 있습니다. 성과와 규정을 글로 물으면 AI가 권한 안에서 조회해 근거와 함께 답합니다.
 
 **공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 첫 화면이 2초쯤 걸립니다)
 
@@ -19,7 +19,7 @@
 | [취업관리 시스템 분석](docs/04_career-analysis.md) | 가상의 기존 시스템의 구조와 문제점, 고치는 순서 |
 | [취업관리 시스템 API](docs/05_career-api.md) | 요청과 응답, 토큰, 수집기의 처리 |
 | [클라우드 구성안](docs/06_cloud-design.md) | AWS로 옮길 때의 구성과 이유, 바꿔야 할 코드 |
-| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md), [6단계 결과](docs/results/phase-6.md) | 실행한 시험과 실측값 |
+| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md), [6단계 결과](docs/results/phase-6.md), [7단계 결과](docs/results/phase-7.md) | 실행한 시험과 실측값 |
 
 ## 로컬 실행
 
@@ -202,6 +202,23 @@ uv run python -m pipeline publish --day 2026-12-19
 
 올리기는 `web/.env.local`의 `INDUSTRY_INBOX`가 있을 때만 켜집니다. 이전에 만든 파일이면 `python3 scripts/init_env.py`를 한 번 더 실행하면 더해집니다. 공개 데모는 파일을 받지 않고 예시 파일의 검증 결과를 보여줍니다.
 
+### AI에게 묻기
+
+학생과 플랫폼 계정을 뺀 사용자는 'AI 분석' 화면에서 성과와 규정을 물을 수 있습니다. LLM의 키가 없으면 미리 준비한 예시 답변을 보여주므로 다른 화면을 쓰는 데는 필요 없습니다. 실제로 물으려면 [NVIDIA API](https://build.nvidia.com)의 무료 키를 `web/.env.local`에 한 줄로 더합니다. OpenAI와 같은 형식의 다른 서비스도 쓸 수 있습니다.
+
+| 이름 | 값 |
+|---|---|
+| `LLM_API_KEY` | 키. 비어 있으면 예시 답변 |
+| `LLM_MODEL` | 모델. 기본값 `nvidia/nemotron-3.5-super-vl-120b-a12b` |
+| `LLM_BASE_URL` | 주소. 기본값 `https://integrate.api.nvidia.com/v1` |
+| `LLM_TIMEOUT_MS` | 질문 하나에 기다리는 시간. 기본값 30000 |
+
+한 사람이 하루에 30번까지 물을 수 있습니다. 실제 LLM에 평가 질문 30개를 3회씩 묻는 평가는 6분쯤 걸리며, 로컬 서비스 DB를 복사해 쓰고 지웁니다.
+
+```bash
+uv run python tests/web/evaluate.py
+```
+
 ### 대학 계정으로 로그인 (SSO)
 
 대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 600MB 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다. 학생과 교수 계정은 게시한 데이터에서 한 명씩 고르므로 **게시한 뒤에** 실행하고, 서비스 DB를 새로 만들었으면 다시 실행합니다.
@@ -269,6 +286,8 @@ uv run pytest tests/local/test_neon.py -s
 | `DATABASE_URL` | `postgresql://app_user:비밀번호@풀링호스트/neondb?sslmode=verify-full`. 비밀번호는 `.env`의 `NEON_APP_USER_PASSWORD`, 풀링 호스트는 이름에 `-pooler`가 있는 것, `neondb`는 Neon의 데이터베이스 이름 |
 | `SESSION_SECRET` | SSO로 다녀오는 동안 쓰는 값의 서명 키. 새로 만든 32자 이상의 무작위 값. 로컬과 다른 값을 씀 |
 | `DEMO_LOGIN` | `1` |
+
+공개 데모에는 `LLM_API_KEY`를 넣지 않습니다. 'AI 분석' 화면은 예시 답변임을 밝히고 보여줍니다.
 
 배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. `DEMO_URL`에는 배포한 주소를 넣고, 로컬 `service-db`에는 올린 것과 같은 결과가 있어야 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 3분쯤 걸립니다.
 

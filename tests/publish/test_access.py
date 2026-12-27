@@ -21,6 +21,7 @@ RESOURCES = {
     "지표": ("metric_value", "metric_progress"), "실행 이력": ("pipeline_run",), "취업 등록의 연도별 건수, 격리 사유": ("pipeline_year_count", "quarantine_item"),
     "열람 기록": ("access_log",), "변경 이력": ("change_log",), "사용자 관리": ("user_account",), "대학 등록, SSO 설정": ("sso_config",), "대학 이름": ("university",),
     "학과, 기업": ("department", "company"), "교수 정보": ("professor",), "지도교수 배정": ("advisor_assignment",), "게시 정보 (기준일, 실패한 원천)": ("release", "published_university"), "로그인 세션": ("login_session",),
+    "규정과 지표 정의": ("regulation_doc",), "AI 질문 횟수": ("ai_usage",),
 }
 LOCKED = {"login_session"}         # 앱에 조회 권한이 없는 표. 조회하면 0행이 아니라 오류다
 OPEN = {"published_state"}          # 대학과 관계없는 한 줄. 활성 슬롯과 전환 시각만 있다
@@ -50,6 +51,7 @@ def allowed(scope, me, row, facts):
         "담당 학생": lambda: mine and (me["university_id"], me["person_key"], row["student_key"]) in facts["advising"],
         "졸업자·수료자·4학년": lambda: mine and (student["status_code"] in ("GRADUATED", "COMPLETED") or (student["status_code"], student["grade_level"]) == ("ENROLLED", 4)),
         "실습 참여 학생": lambda: mine and (me["university_id"], row["student_key"]) in facts["interns"],
+        "공통과 소속 대학": lambda: row["university_id"] is None or mine,
         "소속 학과": lambda: mine and row["department_key"] == facts["professor"].get((me["university_id"], me["person_key"])),
         "본인의 현재 배정": lambda: mine and row["professor_key"] == me["person_key"] and row["ended_on"] is None,
         "본인 조회": lambda: row["user_id"] == me["user_id"],
@@ -138,6 +140,7 @@ def service(tmp_path_factory):
         for me in users:
             if me["university_id"]:
                 world.sql("insert into svc.access_log (university_id, user_id, role, student_key, resource) values (%s, %s, %s, gen_random_uuid(), 'student_detail')", (me["university_id"], me["user_id"], me["role"]))
+                world.sql("insert into svc.ai_usage (user_id, university_id) values (%s, %s)", (me["user_id"], me["university_id"]))
             world.sql("insert into svc.login_session (token_hash, user_id) values (sha256(%s), %s)", (me["subject"].encode(), me["user_id"]))
         yield Service(world, users)
 
@@ -205,7 +208,7 @@ def test_db07_broken_context(service, me):
     """문맥이 비었거나 일부만 있으면 학생, 지표, 이력, 계정은 0행이다"""
     with service.login(me) as con:
         shown = {t for t in service.tables.keys() - LOCKED if con.execute(f"select 1 from svc.{t} limit 1").fetchone()}
-    assert shown <= ({"university", "department", "company", "release", "published_university"} if me.get("university_id") else {"user_account"} if me.get("user_id") else set())
+    assert shown <= ({"university", "department", "company", "release", "published_university", "regulation_doc"} if me.get("university_id") else {"user_account"} if me.get("user_id") else set())
 
 
 # ── 쓰기 ──
@@ -225,7 +228,7 @@ def attempt(con, query, params=()):
 
 @pytest.mark.parametrize("role", ROLES)
 def test_db07_write(service, role):
-    """앱이 쓸 수 있는 것은 대학, SSO 설정, 계정, 열람 기록뿐이고 역할마다 정해져 있다"""
+    """앱이 쓸 수 있는 것은 대학, SSO 설정, 계정, 열람 기록, AI 질문 횟수뿐이고 역할마다 정해져 있다"""
     platform = role == "PLATFORM_ADMIN"
     editable = {"university": ("name", lambda me, r: platform), "sso_config": ("client_id", lambda me, r: platform),
                 "user_account": ("is_active", lambda me, r: manages(me, r["university_id"], r["role"]) and r["user_id"] != me["user_id"])}
@@ -243,7 +246,7 @@ def test_db07_write(service, role):
                     assert text(changed) == text(r for r in service.tables[name] if editable[name][1](me, r)), name
                 else:
                     assert changed is None, name
-                if name not in (*editable, "access_log"):
+                if name not in (*editable, "access_log", "ai_usage"):      # 자기 이름으로만 더하는 것은 구조 시험에서 본다
                     assert attempt(con, f"insert into svc.{name} default values returning 1") is None, name
                 if kind == "child":
                     assert attempt(con, f"select 1 from svc.{name}") is None, name

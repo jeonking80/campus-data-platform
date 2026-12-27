@@ -205,13 +205,15 @@ select t.fails('전환 직후 슬롯 비우기 거부', 'select svc.reset_inacti
 
 \echo '── 문맥이 없을 때'
 reset role;
+insert into svc.regulation_doc values (null,'공통 정의','1장','진학','공통'), (1,'가온 규정','1조','실습','가온'), (2,'누리 규정','1조','실습','누리');
+insert into svc.ai_usage(user_id,university_id) values (4,1), (6,2);
 set role app_user;
 do $$ declare n text; c bigint; begin
   foreach n in array array['department','professor','student','student_scope','advisor_assignment','student_pii','grade_record','grade_score','lms_enrollment','employment','company','internship','program_participation',
-    'release','published_university','metric_value','pipeline_run','pipeline_year_count','quarantine_item','university','sso_config','user_account','access_log','change_log'] loop
+    'release','published_university','metric_value','pipeline_run','pipeline_year_count','quarantine_item','university','sso_config','user_account','access_log','change_log','regulation_doc','ai_usage'] loop
     execute format('select count(*) from svc.%I', n) into c;
     if c <> 0 then raise exception '실패: 문맥 없이 %에서 % 행 노출', n, c; end if;
-  end loop; raise notice '통과: 문맥 없이 24개 테이블 모두 0행';
+  end loop; raise notice '통과: 문맥 없이 26개 테이블 모두 0행';
 end $$;
 select t.eq('계정이 있으면 세션 시작', (select svc.start_session('https://idp.example/gaon','stu',sha256('one')))::int, 1);
 select t.eq('세션으로 찾은 사용자는 정확히 1명', (select count(*) from svc.session_lookup(sha256('one')) where role='STUDENT' and university_id=1 and issuer='https://idp.example/gaon'), 1);
@@ -414,6 +416,30 @@ begin; select t.ctx(2,null,null) \g /dev/null
   select t.eq('활성 슬롯 행 수', (select count(*) from svc.student where slot='a'), 3440), t.eq('비운 슬롯 행 수', (select count(*) from svc.student where slot='b'), 0) \g /dev/null
 commit;
 
+\echo '── AI가 찾는 문서와 하루 한도'
+set role app_user;
+begin; select t.ctx(1,3,'CAREER_STAFF') \g /dev/null
+  select t.eq('공통 문서와 소속 대학의 문서만', (select count(*) * 10 + count(*) filter (where university_id = 2) from svc.regulation_doc), 20);
+  select t.fails('앱의 문서 수정 거부', 'update svc.regulation_doc set body=''x''', '42501');
+  select t.fails('앱의 문서 추가 거부', $q$insert into svc.regulation_doc values (1,'x','x','x','x')$q$, '42501');
+  select t.fails('다른 사용자의 횟수 추가 거부', 'insert into svc.ai_usage(user_id,university_id) values (5,1)', '42501');
+  select t.fails('다른 대학의 횟수로 추가 거부', 'insert into svc.ai_usage(user_id,university_id) values (3,2)', '42501');
+  select t.fails('횟수를 정해서 추가 거부', 'insert into svc.ai_usage(user_id,university_id,questions) values (3,1,-100)', '42501');
+  select t.fails('날짜를 정해서 추가 거부', $q$insert into svc.ai_usage(user_id,university_id,day) values (3,1,'2020-01-01')$q$, '42501');
+  select t.fails('횟수 삭제 거부', 'delete from svc.ai_usage', '42501');
+  select t.eq('다른 사람의 횟수는 0행', (select count(*) from svc.ai_usage), 0);
+  do $q$ begin for i in 1..30 loop
+    insert into svc.ai_usage(user_id,university_id) values (3,1) on conflict (user_id,day) do update set questions = 0;
+  end loop; end $q$;
+  select t.eq('0으로 고쳐도 1씩 늘어남', (select questions from svc.ai_usage), 30);
+  select t.fails('하루 한도를 넘으면 거부', 'insert into svc.ai_usage(user_id,university_id) values (3,1) on conflict (user_id,day) do update set questions = 0', '23514');
+  select t.eq('오늘의 날짜는 한국 시각', (select count(*) from svc.ai_usage where day = (now() at time zone 'Asia/Seoul')::date), 1);
+rollback;
+begin; select t.ctx(null,7,'PLATFORM_ADMIN') \g /dev/null
+  select t.eq('대학이 없는 사용자에게 문서와 횟수는 0행', (select (select count(*) from svc.regulation_doc) + (select count(*) from svc.ai_usage)), 0);
+  select t.fails('대학이 없는 사용자의 횟수 추가 거부', 'insert into svc.ai_usage(user_id,university_id) values (7,1)', '42501');
+commit;
+
 \echo '── CI 구조 검사'
 reset role;
 create view t.no_rls as select relname from pg_class where relnamespace='svc'::regnamespace and relkind in ('r','p') and relname<>'published_state' and not (relrowsecurity and relforcerowsecurity);
@@ -438,7 +464,7 @@ select t.eq('외래키가 없는 슬롯 파티션(학과·기업 제외)', (sele
 select t.eq('반대 슬롯을 가리키는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relispartition and right(c.relname,2) <> right(f.relname,2)), 0);
 select t.eq('슬롯 파티션에서 부모 파티션 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and c.relispartition and f.relkind='p'), 0);
 select t.eq('슬롯이 없는 테이블에서 슬롯 테이블로 가는 외래키', (select count(*) from pg_constraint k join pg_class c on c.oid=k.conrelid join pg_class f on f.oid=k.confrelid where c.relnamespace='svc'::regnamespace and k.contype='f' and not c.relispartition and (f.relispartition or f.relkind='p')), 0);
-select t.eq('게시 계정에 권한이 있는 관리 테이블', (select count(*) from unnest(array['university','sso_config','user_account','access_log','change_log','login_session']) n where has_table_privilege('publisher', 'svc.'||n, 'select,insert,update,delete,truncate')), 0);
+select t.eq('게시 계정에 권한이 있는 관리 테이블', (select count(*) from unnest(array['university','sso_config','user_account','access_log','change_log','login_session','regulation_doc','ai_usage']) n where has_table_privilege('publisher', 'svc.'||n, 'select,insert,update,delete,truncate') or has_any_column_privilege('publisher', 'svc.'||n, 'select,insert,update')), 0);
 select t.eq('RLS 우회 권한이 있는 런타임 계정', (select count(*) from pg_roles where rolname in ('app_user','publisher') and (rolsuper or rolbypassrls)), 0);
 
 \echo '── 실측: 두 슬롯을 모두 채운 크기와 조회 시간'

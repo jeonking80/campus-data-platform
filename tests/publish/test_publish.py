@@ -618,7 +618,11 @@ def test_prepare_does_not_touch_a_changed_schema(published, databases, monkeypat
     assert published.snapshot() == before
     published.sql("update svc.university set name = '화면에서 바꾼 이름' where university_id = 1")
     monkeypatch.undo()
+    docs = published.sql("select * from svc.regulation_doc order by university_id, title, location")
+    published.sql("update svc.regulation_doc set location = 'X' || location, body = '옛 내용'")
     service_db.prepare(admin, name, {}, UNIVS.values())
+    # 규정 문서는 파일이 원본이라 다시 넣고, 화면에서 바꾸는 대학 이름은 그대로 둔다
+    assert published.sql("select * from svc.regulation_doc order by university_id, title, location") == docs and {d["university_id"] for d in docs} == {None, 1, 2}
     assert published.sql("select name from svc.university where university_id = 1")[0]["name"] == "화면에서 바꾼 이름"
     service_db.prepare(admin, name, {}, UNIVS.values(), reset=True)
     assert published.screen("GAON") is None and published.sql("select count(*) n from svc.university")[0]["n"] == 2

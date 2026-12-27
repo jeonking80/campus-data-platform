@@ -66,6 +66,7 @@ const SSO = '307 /login?error=sso'
 const CLOSED = '200 이 화면은 대학 관리자와 플랫폼 관리자만'
 const admin = (university: string, platform: string) => [LOGIN, ...Array(4).fill(CLOSED), university, platform, CLOSED]
 const NONE = '404 없는 주소입니다'
+const AI = '200 이 화면은 교수와 대학의 담당자만'
 const INDUSTRY = '200 이 화면은 사업단 담당자와 대학 관리자만'
 /** 주소마다 로그인하지 않은 사람, 학생, 교수, 취업지원, 사업단, 대학 관리자, 플랫폼 관리자, 데이터 운영자가 받는 답 */
 const ROUTES: Record<string, string[]> = {
@@ -78,6 +79,7 @@ const ROUTES: Record<string, string[]> = {
   '/industry': [LOGIN, ...Array(3).fill(INDUSTRY), '200 목표 대비 실적', '200 목표 대비 실적', INDUSTRY, INDUSTRY],
   '/industry/upload': [LOGIN, ...Array(3).fill(INDUSTRY), '200 산학협력 실적 엑셀 (.xlsx', '200 파일은 사업단 담당자가 올립니다', INDUSTRY, INDUSTRY],
   '/industry/[metric]': [LOGIN, ...Array(3).fill(NONE), '200 이 값을 만든 원천', '200 이 값을 만든 원천', NONE, NONE],
+  '/ai': [LOGIN, AI, ...Array(4).fill('200 질문하기'), AI, AI],
   '/operations': [LOGIN, ...Array(4).fill('200 이 화면은 대학 관리자와 데이터 운영자만'), '200 격리 사유', '200 이 화면은 대학 관리자와 데이터 운영자만', '200 격리 사유'],
   '/students': [LOGIN, '307 /students/KEY', ...Array(3).fill('200 엑셀로 내려받기'), ...Array(3).fill('200 이 화면은 교수, 취업지원 담당자, 사업단 담당자만')],
   '/students/[key]': [LOGIN, ...Array(4).fill('200 열람 기록에 남습니다'), ...Array(3).fill('404 없는 주소입니다')],
@@ -96,7 +98,7 @@ test('ROL-03 모든 주소가 역할마다 정한 답을 하고, 볼 수 없는 
   const built = Object.entries<string>(JSON.parse(readFileSync('.next/app-path-routes-manifest.json', 'utf8'))).map(([, path]) => path)
   expect(built.filter((p) => !p.startsWith('/_') && p !== '/icon.svg').sort()).toEqual(Object.keys(ROUTES).sort())
   const actions = Object.values<any>(JSON.parse(readFileSync('.next/server/server-reference-manifest.json', 'utf8')).node)
-  expect(actions.map((a) => a.exportedName).sort()).toEqual(['addAccount', 'addIssuer', 'addUniversity', 'changeRole', 'demoLogin', 'editIssuer', 'editUniversity', 'logout', 'renameAccount', 'search', 'searchAccounts', 'setActive', 'submitIndustry'])
+  expect(actions.map((a) => a.exportedName).sort()).toEqual(['addAccount', 'addIssuer', 'addUniversity', 'askAi', 'changeRole', 'demoLogin', 'editIssuer', 'editUniversity', 'logout', 'renameAccount', 'search', 'searchAccounts', 'setActive', 'submitIndustry'])
   const { key } = await named('<script>')
   const [{ user_id: id }] = await sql(`select user_id from svc.user_account where issuer = 'demo:GAON' and subject = 'UNIV_ADMIN'`)
   const everyone = [...(await students(null)), ...(await students(null, 2))]
