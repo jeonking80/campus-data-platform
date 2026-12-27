@@ -141,10 +141,12 @@ test('AI-07 공개 화면은 예시 답변임을 밝히고 보여준다', async 
   await open(page, new URL('/ai', page.url()).href)
   await expect(page.locator('.alert')).toContainText('이 주소에는 AI가 연결되어 있지 않습니다.')
   await page.getByLabel('질문', { exact: true }).fill('올해 목표에 못 미친 사업 항목은?')
-  await page.getByRole('button', { name: '묻기' }).click()
+  await page.getByRole('button', { name: '묻기', exact: true }).click()
   const answer = page.getByRole('article', { name: '답변' })
   await expect(answer.locator('.tag')).toHaveText('예시 답변')
   await expect(answer.locator('.alert')).toContainText('숫자는 이 대학의 실적이 아닙니다')
+  await page.getByRole('button', { name: '말로 묻기' }).click()
+  await expect(page.getByRole('group', { name: '말로 묻기 전에' })).toContainText('말소리가 브라우저를 만든 회사의 서버로 보내질 수 있습니다.')
 })
 
 async function session(browser: Browser, name: string): Promise<APIRequestContext> {

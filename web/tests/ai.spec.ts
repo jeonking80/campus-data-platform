@@ -13,7 +13,7 @@ const unique = (text: string) => `${text} (${newToken().replace(/\d/g, '').slice
 async function ask(page: Page, question: string, replies: Reply[]) {
   await fetch(`${LLM}/script`, { method: 'POST', body: JSON.stringify({ question, replies }) })
   await page.getByLabel('질문', { exact: true }).fill(question)
-  await page.getByRole('button', { name: '묻기' }).click()
+  await page.getByRole('button', { name: '묻기', exact: true }).click()
   const answer = page.getByRole('article', { name: '답변' }).first()
   await expect(answer).toContainText(question)
   await answer.locator('details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)))
@@ -170,7 +170,7 @@ test('AI-05 숫자를 읽고 대조하는 규칙', () => {
   expect(unsupported('취업자는 12명이고 기업은 26개입니다.', day)).toEqual(['12', '26'])
   expect(unsupported('2026-12-25 기준', day)).toEqual(['2026-12-25'])
   // 띄어 쓴 줄은 음수의 부호이고, 붙여 쓴 줄은 범위다
-  for (const wrong of ['2025년 -4.0%p', '2025 −4.0%p']) expect(unsupported(wrong, ['+4.0%p', '2025년']), wrong).toEqual(['-4.0%p'])
+  for (const wrong of ['2025년 -4.0%p', '2025 −4.0%p', '2025년 –4.0%p']) expect(unsupported(wrong, ['+4.0%p', '2025년']), wrong).toEqual(['-4.0%p'])
   expect(unsupported('2025년 -4.0%p', ['−4.0%p', '2025년'])).toEqual([])
   expect(read('2024-2026, 2024년-2026년')).toEqual(['2024', '2026', '2024', '2026'])
 })
@@ -243,7 +243,7 @@ test('AI-07 키가 없으면 LLM을 부르지 않고 준비한 예시 네 개를
   expect(found).toHaveLength(4)
   for (const question of found) {
     await page.getByRole('button', { name: question }).click()
-    await page.getByRole('button', { name: '묻기' }).click()
+    await page.getByRole('button', { name: '묻기', exact: true }).click()
     const answer = page.getByRole('article', { name: '답변' }).first()
     await expect(answer).toContainText(`예시 질문: ${question}`)
     await expect(answer.locator('.tag')).toHaveText('예시 답변')
@@ -277,7 +277,7 @@ test('사람을 가리키는 번호는 보내지 않고, 권한이나 세션이 
   const [box, status] = [page.getByLabel('질문', { exact: true }), page.getByRole('status')]
   const put = async (question: string) => {
     await box.fill(question)
-    await page.getByRole('button', { name: '묻기' }).click()
+    await page.getByRole('button', { name: '묻기', exact: true }).click()
   }
   for (const personal of ['학번 2022010001 학생은?', '학번 N22-01234 학생은?', 'n22-01234 취업 상태는?', '학번N2201234는?', '990101-1234567 누구야?', '010-1234-5678 누구야?', 'a@example.invalid 찾아줘']) {
     await put(personal)
