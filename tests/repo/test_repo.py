@@ -27,6 +27,7 @@ NUMBER = re.compile(r"(?<![\d.,A-Za-z-])(\d[\d,]*(?:\.\d+)?)\s*(초|분|시간|m
 # 잰 값이 아니라 정한 값이나 조건. 문서에서 없어지면 여기에서도 지운다
 CHOSEN = {
     "README.md": ("디스크 여유 25GB, 메모리 8GB 이상", "시나리오 1의 오류 5건", "대학마다 1건씩", "60초 동안 다시 게시할 수 없습니다", "평가 질문 30개를 3회씩"),
+    "docs/summary.html": ("오류 5건을 섞은 취업 정보",),
 }
 
 
@@ -40,15 +41,16 @@ def links(path):
 
 
 def unproven(text, folder, chosen=()):
-    """근거가 없는 수치. 수치가 있는 줄(문단이나 표의 행)은 결과 문서를 가리키고, 그 문서에 같은 수치가 있어야 한다"""
+    """근거가 없는 수치. 수치가 있는 줄(문단이나 표의 행)은 결과 문서를 가리키고, 그 문서에 같은 수치가 있어야 한다.
+    HTML의 스타일과 태그 안의 값(그림의 좌표)은 보지 않는다. 그림에 적은 글자는 본다"""
     wrong = []
-    for line in re.sub(r"```.*?```", "", text, flags=re.S).splitlines():
+    for line in re.sub(r"```.*?```|<style>.*?</style>", "", text, flags=re.S).splitlines():
         for phrase in chosen:
             line = line.replace(phrase, "")
         targets = [folder / "".join(found).partition("#")[0] for found in LINK.findall(line)]
         proof = " ".join(t.read_text(encoding="utf-8").replace("**", "") for t in targets if re.fullmatch(r"phase-\d\.md", t.name) and t.exists())
         known = set(NUMBER.findall(proof))
-        wrong += ["".join(n) for n in NUMBER.findall(LINK.sub("]", line).replace("**", "")) if n not in known]
+        wrong += ["".join(n) for n in NUMBER.findall(re.sub(r"<[a-z/][^>]*>", "", LINK.sub("]", line)).replace("**", "")) if n not in known]
     return wrong
 
 
@@ -88,6 +90,8 @@ def test_rel02_finds_wrong_numbers(tmp_path):
         assert unproven(f"{wrong} {proof}", tmp_path) == [wrong], wrong
     assert unproven("크기 111MB", tmp_path) == ["111MB"]
     assert unproven(f"다른 줄의 근거 {proof}\n\n크기 111MB", tmp_path) == ["111MB"]
+    page = '<style>\nth { width: 20% }\n</style>\n<rect width="50%"/><text x="3">{}</text> <a href="phase-1.md">1단계</a>'
+    assert unproven(page.replace("{}", "<b>111</b>MB"), tmp_path) == [] and unproven(page.replace("{}", "<b>112</b>MB"), tmp_path) == ["112MB"]
 
 
 # ── REL-03 전체 이력의 비밀값 ─────────────────────────────

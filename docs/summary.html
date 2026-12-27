@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>대학 성과 데이터 플랫폼 요약</title>
+<style>
+@page { size: A4; margin: 13mm 14mm 12mm }
+* { box-sizing: border-box }
+body { margin: 0 auto; max-width: 182mm; color: #1c2733; font: 9.6pt/1.5 Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; -webkit-print-color-adjust: exact }
+h1 { font-size: 21pt; line-height: 1.25; margin: 0 0 1.5mm }
+h2 { font-size: 12.5pt; margin: 5.5mm 0 1.8mm; padding-top: 2mm; border-top: .35mm solid #1c2733; break-after: avoid }
+p { margin: 0 0 2mm }
+a { color: #1a56a8; text-decoration: none }
+.lead { font-size: 11pt; margin-bottom: 2.5mm }
+.links { display: flex; gap: 6mm; margin-bottom: 2.5mm }
+.note { color: #4a5968; font-size: 8.8pt }
+table { width: 100%; border-collapse: collapse }
+th, td { text-align: left; vertical-align: top; padding: .95mm 2.5mm .95mm 0; border-bottom: .2mm solid #d5dce3 }
+th { font-weight: 600 }
+thead th { color: #4a5968; font-size: 8.6pt; border-bottom-color: #8b98a5 }
+tr { break-inside: avoid }
+td:last-child, th:last-child { padding-right: 0 }
+.decisions th { width: 47mm }
+.measured td:last-child { white-space: nowrap }
+.measured td:nth-child(3) { font-weight: 600 }
+ul { margin: 0; padding-left: 4.5mm }
+li { margin-bottom: 1mm }
+.screens { display: flex; gap: 5mm; break-inside: avoid }
+figure { flex: 1; margin: 0 }
+figure img { display: block; width: 100%; border: .2mm solid #c3ccd5; border-radius: 1mm }
+figcaption { margin-top: 1.2mm; font-size: 8.8pt; color: #4a5968 }
+.next { break-before: page; margin-top: 0 }
+svg { display: block; width: 100%; height: auto; margin: 1mm 0 2mm }
+svg text { font-family: inherit; fill: #1c2733; font-size: 12.5px }
+svg .t { font-weight: 600 }
+svg .s { fill: #4a5968; font-size: 11px }
+svg rect { fill: #fff; stroke: #9aa7b4 }
+svg .zone { fill: #f1f4f7; stroke: none }
+svg .key { fill: #e4eefb; stroke: #1a56a8 }
+svg path { fill: none; stroke: #4a5968; stroke-width: 1.3; marker-end: url(#to) }
+</style>
+</head>
+<body>
+<h1>대학 성과 데이터 플랫폼</h1>
+<p class="lead">여러 시스템에 흩어진 대학 데이터를 매일 모아 검사하고, 취업률 같은 지표를 계산해 대학별로 안전하게 보여주는 개인 프로젝트입니다.</p>
+<p class="links"><a href="https://campus-data-platform-lac.vercel.app">공개 데모</a> <a href="media/demo.mp4">시연 영상</a> <a href="../README.md">저장소와 실행 방법</a> <a href="00_proposal.md">기획서</a></p>
+<p class="note">대학, 학생, 기업, 취업 정보는 모두 프로그램으로 만든 가상 데이터입니다. 가상의 두 대학(가온대, 누리대)은 코드 체계와 연계 방식이 서로 다릅니다. 기획, 검토와 구현에 AI 도구를 사용했습니다.</p>
+
+<h2>만든 것</h2>
+<ul>
+<li><b>데이터 파이프라인</b>: 학사(Oracle), LMS(PostgreSQL), 취업관리(CSV에서 API로 전환), 산학협력 실적(엑셀)을 모아 검사하고 정제합니다. 정제는 AWS가 제공하는 Glue 로컬 이미지의 PySpark로 합니다.</li>
+<li><b>화면</b>: 통합 대시보드, 산학협력 목표와 실적, 학생 상세, 데이터 운영, 시스템 관리. 역할마다 볼 수 있는 화면과 학생이 다릅니다.</li>
+<li><b>AI 분석</b>: 글이나 말로 물으면 권한 안에서 지표와 규정을 조회해, 근거와 산식 버전을 붙여 답합니다.</li>
+<li><b>기존 시스템 고치기</b>: 직접 만든 가상의 Laravel 취업관리 시스템에서 중복 등록을 재현하는 시험을 먼저 만들고 고쳤습니다. 기존 중복을 되돌릴 수 있게 정리하고 읽기 전용 API를 더했습니다.</li>
+<li><b>클라우드 구성안</b>: Terraform으로 AWS 구성안을 작성하고 모의 테스트했습니다. 실제 자원은 만들지 않았습니다.</li>
+</ul>
+
+<h2>구성도</h2>
+<svg viewBox="0 0 760 262" role="img" aria-label="원천 네 곳에서 수집해 검사와 정제, 지표 계산을 거쳐 서비스 DB에 게시하고, 화면과 AI 분석이 서비스 DB를 읽는다">
+<defs><marker id="to" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:#4a5968;stroke:none;marker-end:none"/></marker></defs>
+<rect class="zone" x="0" y="0" width="150" height="262" rx="6"/><rect class="zone" x="166" y="0" width="386" height="262" rx="6"/><rect class="zone" x="568" y="0" width="192" height="262" rx="6"/>
+<text class="s" x="10" y="19">원천 시스템</text><text class="s" x="176" y="19">데이터 파이프라인</text><text class="s" x="578" y="19">서비스</text>
+<rect x="10" y="30" width="130" height="46" rx="4"/><text class="t" x="20" y="50">학사</text><text class="s" x="20" y="66">Oracle Free</text>
+<rect x="10" y="86" width="130" height="46" rx="4"/><text class="t" x="20" y="106">LMS, 비교과</text><text class="s" x="20" y="122">PostgreSQL</text>
+<rect x="10" y="142" width="130" height="46" rx="4"/><text class="t" x="20" y="162">취업관리</text><text class="s" x="20" y="178">Laravel, API와 CSV</text>
+<rect x="10" y="198" width="130" height="46" rx="4"/><text class="t" x="20" y="218">산학협력 실적</text><text class="s" x="20" y="234">엑셀 올리기</text>
+<path d="M140 53H158V136H174"/><path d="M140 109H158V136H174"/><path d="M140 165H158V136H174"/><path d="M140 221H158V136H174"/>
+<rect x="176" y="106" width="104" height="60" rx="4"/><text class="t" x="186" y="128">수집, 원본 보관</text><text class="s" x="186" y="146">Python, S3 호환</text>
+<path d="M280 136H298"/>
+<rect class="key" x="300" y="106" width="112" height="60" rx="4"/><text class="t" x="310" y="128">검사와 정제</text><text class="s" x="310" y="146">Glue 이미지, Spark</text>
+<path d="M356 166V196"/>
+<rect x="300" y="198" width="112" height="46" rx="4"/><text class="t" x="310" y="218">격리</text><text class="s" x="310" y="234">틀린 행과 사유</text>
+<path d="M412 136H430"/>
+<rect x="432" y="106" width="110" height="60" rx="4"/><text class="t" x="442" y="128">지표 계산</text><text class="s" x="442" y="146">DuckDB</text>
+<path d="M487 106V78"/>
+<rect class="key" x="432" y="30" width="110" height="46" rx="4"/><text class="t" x="442" y="50">대조 뒤 게시</text><text class="s" x="442" y="66">맞을 때만 전환</text>
+<path d="M542 53H576"/>
+<rect class="key" x="578" y="30" width="172" height="46" rx="4"/><text class="t" x="588" y="50">서비스 DB</text><text class="s" x="588" y="66">PostgreSQL, 행 수준 보안</text>
+<path d="M664 76V104"/>
+<rect x="578" y="106" width="172" height="60" rx="4"/><text class="t" x="588" y="128">화면과 AI 분석</text><text class="s" x="588" y="146">Next.js, 조회 도구만 쓰는 LLM</text>
+<path d="M664 198V168"/>
+<rect x="578" y="198" width="172" height="46" rx="4"/><text class="t" x="588" y="218">대학별 로그인</text><text class="s" x="588" y="234">Keycloak, OIDC</text>
+</svg>
+<p class="note">공개 데모는 서비스 DB(Neon)와 화면(Vercel)만 올린 것입니다. 원천, 파이프라인, Keycloak과 Laravel은 로컬에서 실행합니다.</p>
+
+<h2>화면</h2>
+<div class="screens">
+<figure><img src="media/dashboard.webp" alt="가온대의 통합 대시보드. 취업률과 분자, 분모, 전년 대비를 보여준다"><figcaption>통합 대시보드: 지표마다 분자와 분모, 기준일을 함께 표시</figcaption></figure>
+<figure><img src="media/operations.webp" alt="데이터 운영 화면. 모든 대학의 입력 1,205, 적재 1,200, 격리 5가 맞음으로 표시된다"><figcaption>데이터 운영: 입력 1,205 = 적재 1,200 + 격리 5</figcaption></figure>
+</div>
+
+<h2 class="next">핵심 설계 판단</h2>
+<table class="decisions">
+<tr><th>틀린 데이터는 버리지 않고 격리</th><td>모든 표에서 <b>입력 = 적재 + 격리 + 다시 읽은 중복</b>이 맞아야 승인합니다. 격리한 행은 사유와 원본의 위치를 남겨 원천에서 고칠 수 있게 했습니다.</td></tr>
+<tr><th>완성된 결과로 한 번에 전환</th><td>서비스 DB에 자리를 둘 두고, 쓰지 않는 쪽에 새 결과를 넣어 대조한 뒤 바꿉니다. 원천 하나가 멈추면 그 대학만 어제 값을 유지하고 '갱신 실패'를 알립니다.</td></tr>
+<tr><th>원본을 남겨 다시 처리</th><td>받은 그대로의 원본에서 같은 결과를 다시 만듭니다. 몇 번을 처리해도 건수가 늘지 않습니다.</td></tr>
+<tr><th>대학 구분은 DB가 강제</th><td>화면의 조건이 빠져도 행 수준 보안이 막습니다. 대학과 역할은 화면의 입력이 아니라 로그인한 계정으로만 정합니다.</td></tr>
+<tr><th>적은 인원은 숨김</th><td>인원이 적은 집단의 값은 게시하기 전에 숨기고, 다른 값에서 빼 알아낼 수 있는 값도 함께 숨깁니다. AI도 숨긴 값은 볼 수 없습니다.</td></tr>
+<tr><th>AI는 계산하지 않음</th><td>LLM은 SQL을 만들지 않고 정해 둔 도구로만 조회합니다. 조회 결과에 없는 숫자가 답에 있으면 화면이 경고합니다.</td></tr>
+<tr><th>Spark는 정제에만</th><td>이 데이터 크기에는 DuckDB로 충분합니다. Glue로 옮길 수 있게 정제에만 썼습니다.</td></tr>
+</table>
+
+<h2>실측 결과</h2>
+<p>목표는 만들기 전에 정한 값이고, 실측은 가상 데이터로 직접 잰 값입니다. 재는 방법과 조건은 근거 문서에 있습니다.</p>
+<table class="measured">
+<thead><tr><th>항목</th><th>목표</th><th>실측</th><th>근거</th></tr></thead>
+<tbody>
+<tr><td>오류 5건을 섞은 취업 정보의 건수 대조</td><td>1,205 = 1,200 + 5</td><td>목표와 같음</td><td><a href="results/phase-8.md">8단계 결과</a></td></tr>
+<tr><td>일부러 넣은 오류의 격리</td><td>넣은 목록과 같음</td><td>격리한 행과 사유가 완전히 같음</td><td><a href="results/phase-1.md">1단계 결과</a></td></tr>
+<tr><td>지표 계산</td><td>독립 검산과 같음</td><td>지표 15개의 분자와 분모가 모두 같음</td><td><a href="results/phase-1.md">1단계 결과</a></td></tr>
+<tr><td>취업 정보를 CSV와 API로 받은 결과</td><td>같음</td><td>원본, 정제, 지표의 차이 0</td><td><a href="results/phase-5.md">5단계 결과</a></td></tr>
+<tr><td>다른 대학 학생과 담당 밖 학생의 노출</td><td>0건</td><td>0건</td><td><a href="results/phase-8.md">8단계 결과</a></td></tr>
+<tr><td>AI 답변 90회에서 조회 결과에 없는 숫자</td><td>0건</td><td>0건</td><td><a href="results/phase-7.md">7단계 결과</a></td></tr>
+<tr><td>AI에 보낸 학생 정보와 다른 대학의 규정</td><td>0건</td><td>0건</td><td><a href="results/phase-7.md">7단계 결과</a></td></tr>
+<tr><td>공개 데모의 대시보드가 나오기까지</td><td>정하지 않음</td><td>가운데 값 0.39초 (8번)</td><td><a href="results/phase-2.md">2단계 결과</a></td></tr>
+<tr><td>공개 DB의 크기</td><td>200MB 이하</td><td>54.5MB</td><td><a href="results/phase-3.md">3단계 결과</a></td></tr>
+<tr><td>빈 폴더에서 README만 보고 첫 결과까지</td><td>도달</td><td>4.3분</td><td><a href="results/phase-8.md">8단계 결과</a></td></tr>
+</tbody>
+</table>
+
+<h2>확인한 방법</h2>
+<p>시험은 완료 기준마다 번호를 붙여 <a href="03_test-scenarios.md">시험 목록</a>으로 관리하고, 올릴 때마다 CI에서 돌립니다. 마지막 전체 재확인에서 실제 원천과 Glue를 쓰는 시험 87건과 공개 데모 시험 22건을 포함해 모두 통과했습니다(<a href="results/phase-8.md">8단계 결과</a>). 처음에 실패한 것과 원인도 단계별 결과 문서에 남겼습니다.</p>
+
+<h2>확인하지 않은 것</h2>
+<ul>
+<li>실제 마이크로 말하기와 답변을 소리로 듣기. 장치가 없는 환경이라 가짜 음성 기능으로만 시험했습니다.</li>
+<li>AWS에서의 실행. 구성안은 문법 검사와 모의 테스트까지만 했습니다.</li>
+<li>공개 데모의 AI는 외부로 보내지 않고 미리 준비한 예시 답변을 보여줍니다. 실제 LLM의 답변은 로컬에서 확인했고 시연 영상에 담았습니다.</li>
+</ul>
+</body>
+</html>
