@@ -1,3 +1,4 @@
+import { spread } from '@/components/charts'
 import { expect, GAON, login, NURI, PROJECT, sql, table, test } from './help'
 
 /** 산학협력 성과 화면 (KPI-06~08, KPI-10). 정답은 뷰를 거치지 않고 저장한 값에서 다시 계산한다 */
@@ -189,4 +190,124 @@ test('없는 지표는 없는 주소이고, 없는 연도는 가장 최근 연�
   await expect(page.locator('.years a[aria-current]')).toHaveText('2026년')
   await page.goto('/industry/COMPANY_COUNT?year=1999')
   await expect(page.locator('#value .scope')).toHaveText('2026학년도')
+})
+
+// ── 참여 기업 ──
+
+/** 화면과 다른 길로 읽은 협약 기업. 상태는 게시 기준일에서 다시 정한다 */
+async function agreements(university: number) {
+  const rows = await sql(
+    `select c.company_key as key, c.name, c.sido_code as sido, c.agreement_from::text as starts, c.agreement_to::text as ends, r.as_of_date::text as day, (c.agreement_to - r.as_of_date)::int as days,
+       (select count(*)::int from svc.internship i where (i.slot, i.university_id, i.company_key) = (c.slot, c.university_id, c.company_key)) as interns,
+       (select count(*)::int from svc.internship i where (i.slot, i.university_id, i.company_key) = (c.slot, c.university_id, c.company_key) and status_code = 'COMPLETED') as completed
+     from svc.company c join svc.published_state on active_slot = c.slot join svc.published_university p using (university_id) join svc.release r on r.release_id = p.release_id
+     where c.university_id = $1 order by c.company_key collate "C"`,
+    [university],
+  )
+  const state = (days: number | null) => (days === null ? '기한 없음' : days < 0 ? '협약 만료' : days <= 60 ? '만료 임박' : '협약 유효')
+  return rows.map((r) => ({ ...r, state: state(r.days) }))
+}
+const PLACE: Record<string, string> = { 'KR-26': '부산', 'KR-11': '서울', 'KR-41': '경기', 'KR-50': '세종' }
+
+for (const [id, user] of [[1, GAON], [1, PROJECT], [2, NURI], [2, { ...NURI, subject: 'PROJECT_STAFF' }]] as const)
+  test(`참여 기업: 소속 대학의 협약 기업만 모든 쪽에 나오고, 실습 건수는 사업단 담당자에게만 보인다: ${user.issuer} ${user.subject}`, async ({ page, as }) => {
+    const [rows, others] = [await agreements(id), await agreements(3 - id)]
+    const staff = user.subject === 'PROJECT_STAFF'
+    if (id === 1) expect([...new Set(rows.map((r) => r.state))].sort()).toEqual(['기한 없음', '만료 임박', '협약 만료', '협약 유효'])
+    await as(user, '/industry')
+    await page.getByRole('navigation', { name: '산학협력 화면' }).getByRole('link', { name: '참여 기업' }).click()
+    await expect(page.locator('h1')).toHaveText('참여 기업')
+    const count = (...states: string[]) => rows.filter((r) => states.includes(r.state)).length
+    await expect(page.locator('.stats dt')).toHaveText(['전체 협약 기업', '협약 유효', '만료 임박 (60일 내)', '협약 만료'])
+    await expect(page.locator('.stats strong')).toHaveText([rows.length, count('협약 유효', '기한 없음'), count('만료 임박'), count('협약 만료')].map((n) => `${n}개`))
+    const shown: string[][] = []
+    for (let at = 1; ; at++) {
+      const [head, ...lines] = await table(page, '참여 기업 목록 표')
+      expect(head).toEqual(['기업번호', '기업명', '소재지', '협약 상태', '협약 시작일', '협약 종료일', ...(staff ? ['현장실습 건수', '수료 건수'] : [])])
+      expect(lines.length).toBeLessThanOrEqual(25)
+      shown.push(...lines)
+      for (const other of others.filter((o) => !rows.some((r) => r.name === o.name))) await expect(page.locator('body')).not.toContainText(other.name)
+      const next = page.getByRole('link', { name: '다음' })
+      if (!(await next.count())) break
+      await next.click()
+      await expect(page.locator('#found')).toContainText(`가운데 ${at + 1}쪽`)
+    }
+    expect(shown).toEqual(rows.map((r) => [r.key, r.name, r.sido ? PLACE[r.sido] : '소재지 미상', r.state, r.starts, r.ends ?? '–', ...(staff ? [String(r.interns), String(r.completed)] : [])]))
+    if (id === 1) expect(rows.some((r) => r.interns > r.completed && r.completed > 0)).toBe(true) // 두 건수를 바꿔 적으면 드러나는 데이터
+  })
+
+test('참여 기업: 이름과 번호, 소재지, 협약 상태로 찾고, 틀린 조건은 무시한다', async ({ page, as }) => {
+  const rows = await agreements(1)
+  await as(GAON, '/industry/companies')
+  const search = page.getByRole('search')
+  for (const [q, place, state, want] of [
+    ['정밀000', '', '', rows.filter((r) => r.name.includes('정밀000'))],
+    ['g-001', '', '', rows.filter((r) => r.key.startsWith('G-001'))], // 대문자와 소문자를 가리지 않는다
+    ['', '서울', '협약 만료', rows.filter((r) => r.sido === 'KR-11' && r.state === '협약 만료')],
+    ['', '부산', '협약 유효 (기한 없음 포함)', rows.filter((r) => r.sido === 'KR-26' && ['협약 유효', '기한 없음'].includes(r.state))],
+    ['', '', '기한 없음', rows.filter((r) => r.state === '기한 없음')],
+    ["%' or 1=1 --", '', '', []],
+  ] as const) {
+    await search.getByLabel('기업명 또는 기업번호').fill(q)
+    await search.getByLabel('소재지').selectOption(place || '모든 지역')
+    await search.getByLabel('협약 상태').selectOption(state || '모든 상태')
+    await search.getByRole('button', { name: '찾기' }).click()
+    await expect(page.locator('#found'), `${q} ${place} ${state}`).toContainText(`기업 ${want.length}개`)
+    if (want.length) expect((await table(page, '참여 기업 목록 표')).slice(1).map((r) => r[0])).toEqual(want.map((r) => r.key).slice(0, 25))
+    else await expect(page.locator('.empty')).toHaveText('조건에 맞는 기업이 없습니다.')
+    await expect(page.locator('.stats strong').first()).toHaveText(`${rows.length}개`) // 위의 카드는 찾은 것과 상관없는 전체다
+  }
+  // 조건은 다음 쪽에도 이어진다
+  await page.goto('/industry/companies?q=%EC%8B%9C%ED%97%98&state=NONE&sido=KR-99&page=99')
+  await expect(page.locator('#found')).toHaveText('기업 30개 2쪽 가운데 2쪽')
+  await page.getByRole('link', { name: '이전' }).click()
+  await expect(page).toHaveURL(`/industry/companies?q=${encodeURIComponent('시험')}&page=1`)
+})
+
+test('참여 기업: 게시 전에는 없다고 알려주고, 볼 수 없는 역할에게는 기업의 이름이 없다', async ({ page, as }) => {
+  await as({ issuer: 'demo:EMPTY', subject: 'UNIV_ADMIN' }, '/industry/companies')
+  await expect(page.locator('.empty')).toContainText('아직 받은 협약 기업이 없습니다.')
+  for (const user of [{ ...GAON, subject: 'CAREER_STAFF' }, { ...GAON, subject: 'PROFESSOR' }, { issuer: 'demo:PLATFORM', subject: 'DATA_OPERATOR' }]) {
+    await as(user, '/industry/companies')
+    await expect(page.locator('.empty')).toHaveText('이 화면은 사업단 담당자와 대학 관리자만 볼 수 있습니다.')
+    await expect(page.locator('main')).not.toContainText('시험정밀')
+  }
+})
+
+test('참여 기업: 기업과 실습 지표의 근거에서 기업 목록으로 이어진다', async ({ page, as }) => {
+  await as(PROJECT, '/industry/COMPANY_COUNT')
+  const link = page.getByRole('link', { name: '참여 기업 목록 보기' })
+  await link.click()
+  await expect(page).toHaveURL('/industry/companies')
+  await expect(page.locator('.subtabs [aria-current]')).toHaveText('참여 기업')
+  for (const [code, n] of [['INTERN_STUDENTS', 1], ['INTERN_COMPLETION_RATE', 1], ['LOCAL_EMP_COUNT', 0]] as const) {
+    await page.goto(`/industry/${code}`)
+    await expect(link, code).toHaveCount(n)
+  }
+})
+
+test('그래프는 표와 같은 값을 쓰고, 화면 낭독기에는 표만 읽어준다', async ({ page, as }) => {
+  await as(PROJECT, '/industry/INTERN_COMPLETION_RATE?year=2026')
+  const goal = (await answers(1, 1)).find((r) => r.code === 'INTERN_COMPLETION_RATE' && r.year === 2026)
+  await expect(page.locator('.gauge-head')).toHaveText(`${number(goal.pct, 1)}%실적 ${text(goal.code, goal.value)} / 목표 ${text(goal.code, goal.target)}`)
+  await expect(page.locator('.gauge text')).toHaveText(['0%', '80%주의', '100%달성', '120%+'])
+  const years = (await table(page, '연도별 실적 표')).slice(1).reverse()
+  await expect(page.locator('.years-chart .value-label')).toHaveText(years.map((r) => r[3] as string))
+  await page.goto('/dashboard')
+  const trend = page.locator('section[aria-labelledby=by-year] svg').first().locator('.value-label')
+  const shown = (await table(page, /^졸업연도별 취업률/)).slice(1).flatMap((r) => r.slice(1)).filter((v) => v.endsWith('%'))
+  expect((await trend.allTextContents()).map((t) => t.replace('● ', '')).sort()).toEqual(shown.sort())
+  for (const path of ['/dashboard', '/industry', '/industry/INTERN_COMPLETION_RATE', '/industry/companies']) {
+    await page.goto(path)
+    expect(await page.locator('svg').evaluateAll((all) => all.filter((s) => !s.closest('[aria-hidden=true]')).length), path).toBe(0)
+  }
+})
+
+test('그래프의 이름표는 값이 가까워도 16픽셀보다 가까워지지 않는다', () => {
+  for (const at of [[100, 101, 102], [16, 16, 16], [250, 251, 249], [30, 200, 31], [120], []]) {
+    const placed = spread(at, 16, 260)
+    const order = at.map((_, i) => i).sort((a, b) => at[a]! - at[b]!)
+    order.slice(1).forEach((i, n) => expect(placed[i]! - placed[order[n]!]!).toBeGreaterThanOrEqual(16))
+    for (const y of placed) expect(y >= 16 && y <= 260).toBe(true)
+  }
 })

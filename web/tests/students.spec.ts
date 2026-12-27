@@ -77,6 +77,7 @@ const ROUTES: Record<string, string[]> = {
   '/login/callback': Array(8).fill(SSO),
   '/dashboard': [LOGIN, '307 /students', '200 취업률', '200 취업률', '200 취업률', '200 취업률', '307 /admin', '307 /operations'],
   '/industry': [LOGIN, ...Array(3).fill(INDUSTRY), '200 목표 대비 실적', '200 목표 대비 실적', INDUSTRY, INDUSTRY],
+  '/industry/companies': [LOGIN, ...Array(3).fill(INDUSTRY), '200 수료 건수', '200 협약 만료', INDUSTRY, INDUSTRY],
   '/industry/upload': [LOGIN, ...Array(3).fill(INDUSTRY), '200 산학협력 실적 엑셀 (.xlsx', '200 파일은 사업단 담당자가 올립니다', INDUSTRY, INDUSTRY],
   '/industry/[metric]': [LOGIN, ...Array(3).fill(NONE), '200 이 값을 만든 원천', '200 이 값을 만든 원천', NONE, NONE],
   '/ai': [LOGIN, AI, ...Array(4).fill('200 질문하기'), AI, AI],

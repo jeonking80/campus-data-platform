@@ -14,11 +14,22 @@ export function Tile({ code, row, href }: { code: MetricCode; row: Row | undefin
         <Max code={code} />
       </h3>
       <p className={shown.kind === 'OK' ? 'value' : 'value absent'}>{shown.text}</p>
-      {yoy && <p className="sub">{yoy}</p>}
+      {shown.kind === 'OK' && METRICS[code].unit === '%' && (
+        <div className="tile-bar" aria-hidden="true">
+          <span className="fill" style={{ width: `${Math.min(100, (Number(row?.value) / most(code)) * 100)}%` }} />
+        </div>
+      )}
+      {yoy && <p className={`sub ${trend(row?.yoy_status === 'OK' ? row.yoy_diff : null)}`}>{yoy}</p>}
       {counts && <p className="sub">{counts}</p>}
     </article>
   )
 }
+
+/** 늘었으면 up, 줄었으면 down. 색과 화살표를 붙이는 CSS 클래스 */
+export const trend = (diff: string | null | undefined) => (Number(diff) > 0 ? 'up' : Number(diff) < 0 ? 'down' : '')
+
+/** 막대의 끝. 가중 지표는 모두 채워도 100%가 아니다 */
+const most = (code: MetricCode) => Number(/\d+/.exec((METRICS[code] as { max?: string }).max ?? '100')?.[0])
 
 /** 100%가 끝이 아닌 지표에만 붙는 설명 */
 export function Max({ code }: { code: MetricCode }) {
@@ -37,42 +48,50 @@ export function Rates({ code, departments, rowOf, head = '학과' }: { head?: st
   const sorted = departments.toSorted((a, b) => amount(b.key) - amount(a.key))
   const [top, bottom] = METRICS[code].unit === '%' && 'parts' in METRICS[code] ? METRICS[code].parts : ['', '']
   return (
-    <div className="scroll" tabIndex={0} role="region" aria-label={`${head}별 ${METRICS[code].name} 표`}>
-      <table className="rates">
-        <thead>
-          <tr>
-            <th scope="col">{head}</th>
-            <th scope="col">
-              {METRICS[code].name}
-              {line !== null && <span className="key">대학 전체 {show(code, whole).text}</span>}
-            </th>
-            <th scope="col">{top}</th>
-            <th scope="col">{bottom}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map(({ key, name }) => {
-            const row = rowOf(key)
-            const shown = show(code, row)
-            const count = (value: string | null | undefined) => (row?.status === 'OK' ? Number(value).toLocaleString('ko-KR') : '–')
-            return (
-              <tr key={key}>
-                <th scope="row">{name}</th>
-                <td>
-                  <span className="track" aria-hidden="true">
-                    {shown.kind === 'OK' && <span className="bar" style={{ width: `${Number(row?.value)}%` }} />}
-                    {line !== null && <span className="line" style={{ left: `${line}%` }} />}
-                  </span>
-                  <span className={shown.kind === 'OK' ? 'amount' : 'amount absent'}>{shown.text}</span>
-                </td>
-                <td className="number">{count(row?.numerator)}</td>
-                <td className="number">{count(row?.denominator)}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      {line !== null && (
+        <ul className="legend">
+          <li className="s1">대학 전체 이상</li>
+          <li className="below">대학 전체 미만</li>
+        </ul>
+      )}
+      <div className="scroll" tabIndex={0} role="region" aria-label={`${head}별 ${METRICS[code].name} 표`}>
+        <table className="rates">
+          <thead>
+            <tr>
+              <th scope="col">{head}</th>
+              <th scope="col">
+                {METRICS[code].name}
+                {line !== null && <span className="key">대학 전체 {show(code, whole).text}</span>}
+              </th>
+              <th scope="col">{top}</th>
+              <th scope="col">{bottom}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map(({ key, name }) => {
+              const row = rowOf(key)
+              const shown = show(code, row)
+              const count = (value: string | null | undefined) => (row?.status === 'OK' ? Number(value).toLocaleString('ko-KR') : '–')
+              return (
+                <tr key={key}>
+                  <th scope="row">{name}</th>
+                  <td>
+                    <span className="track" aria-hidden="true">
+                      {shown.kind === 'OK' && <span className={line !== null && Number(row?.value) < line ? 'bar below' : 'bar'} style={{ width: `${Number(row?.value)}%` }} />}
+                      {line !== null && <span className="line" style={{ left: `${line}%` }} />}
+                    </span>
+                    <span className={shown.kind === 'OK' ? 'amount' : 'amount absent'}>{shown.text}</span>
+                  </td>
+                  <td className="number">{count(row?.numerator)}</td>
+                  <td className="number">{count(row?.denominator)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }
 

@@ -1,8 +1,10 @@
 import type { PoolClient } from 'pg'
+import type { Tone } from '@/components/badge'
 
 /** 데이터 운영 화면이 보여주는 것. 무엇이 보이는지는 RLS가 정한다: 데이터 운영자는 모든 대학, 대학 관리자는 소속 대학 */
 
 export const STATUS: Record<string, string> = { RUNNING: '실행 중', FAILED: '실패', BLOCKED: '중단', ACCEPTED: '승인' }
+export const STATUS_TONE: Record<string, Tone> = { RUNNING: 'info', FAILED: 'crit', BLOCKED: 'warn', ACCEPTED: 'good' }
 
 /** 실행이 실패한 이유. 서비스 DB에는 코드만 있고 자세한 내용은 운영 DB에 있다 */
 export const FAILURES: Record<string, string> = {

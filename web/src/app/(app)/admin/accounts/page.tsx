@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ActionForm } from '@/components/action-form'
+import { Badge } from '@/components/badge'
+import { PageHead } from '@/components/page-head'
 import { Pager } from '@/components/pager'
 import { Table } from '@/components/table'
 import { accounts, issuers, PAGE, pageNumber, STAFF, STATES } from '@/lib/admin'
@@ -29,9 +31,9 @@ export default async function Accounts({ searchParams }: { searchParams: Promise
   const to = (n: number) => address(ACCOUNTS.href, { role: filter.role, state: filter.state, page: n })
   return (
     <>
-      <h1>{ACCOUNTS.name}</h1>
-      <form className="search" action={searchAccounts} role="search">
-        <label>
+      <PageHead title={ACCOUNTS.name} lead="로그인할 수 있는 사람과 역할을 관리합니다." />
+      <form className="search panel" action={searchAccounts} role="search">
+        <label className="grow">
           이름 또는 식별값
           <input key={q} name="q" type="search" defaultValue={q} maxLength={50} autoComplete="off" />
         </label>
@@ -57,11 +59,11 @@ export default async function Accounts({ searchParams }: { searchParams: Promise
             ))}
           </select>
         </label>
-        <button className="button" type="submit">
+        <button className="button primary" type="submit">
           찾기
         </button>
       </form>
-      <section aria-label="계정 목록">
+      <section className="section-card" aria-label="계정 목록">
         {rows.length === 0 ? (
           <p className="empty">조건에 맞는 계정이 없습니다.</p>
         ) : (
@@ -77,14 +79,16 @@ export default async function Accounts({ searchParams }: { searchParams: Promise
                 {platform && <td>{a.university ?? '플랫폼'}</td>}
                 <td>{ROLES[a.role]}</td>
                 <td>{a.subject}</td>
-                <td>{a.is_active ? STATES.active : <span className="bad">{STATES.stopped}</span>}</td>
+                <td>
+                  <Badge tone={a.is_active ? 'good' : 'crit'}>{a.is_active ? STATES.active : STATES.stopped}</Badge>
+                </td>
               </tr>
             ))}
           </Table>
         )}
         <Pager before={page > 1 && to(page - 1)} after={rows.length > PAGE && to(page + 1)} />
       </section>
-      <section aria-labelledby="add">
+      <section className="section-card" aria-labelledby="add">
         <h2 id="add">새 계정 등록</h2>
         <ActionForm action={addAccount} submit="등록" disabled={user.demo} label="새 계정 등록">
           {platform ? (

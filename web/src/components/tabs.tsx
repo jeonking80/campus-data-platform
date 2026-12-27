@@ -8,7 +8,7 @@ import type { Screen } from '@/lib/roles'
 export function Tabs({ name, screens }: { name: string; screens: Screen[] }) {
   const path = usePathname()
   return (
-    <nav className="years" aria-label={name}>
+    <nav className="subtabs" aria-label={name}>
       {screens.map((s) => (
         <Link key={s.href} href={s.href} prefetch={false} aria-current={path === s.href || path.startsWith(`${s.href}/`) ? 'page' : undefined}>
           {s.name}

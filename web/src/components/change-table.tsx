@@ -1,5 +1,6 @@
 import { type Change, describe } from '@/lib/admin'
 import { ROLES } from '@/lib/roles'
+import { Badge } from './badge'
 import { Table } from './table'
 
 export const moment = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul' })
@@ -18,7 +19,9 @@ export function ChangeTable({ name, rows }: { name: string; rows: Change[] }) {
           <th scope="row">
             {TARGETS[c.target]} {c.target === 'user_account' || !c.name ? c.target_key : ''} {c.name}
           </th>
-          <td>{ACTIONS[c.action]}</td>
+          <td>
+            <Badge tone={({ INSERT: 'good', UPDATE: 'info', DELETE: 'crit' } as const)[c.action]}>{ACTIONS[c.action]}</Badge>
+          </td>
           <td className="wide">
             <ul className="plain-list">
               {describe(c).map((line) => (

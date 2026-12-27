@@ -1,13 +1,16 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { IndustryNav } from '@/components/industry-nav'
+import { LEVEL_TONE, StatusMixBar } from '@/components/charts'
 import { Rates, Tile } from '@/components/metric'
 import { nameOf, ProgressTable } from '@/components/progress'
+import { PageHead } from '@/components/page-head'
 import { ReleaseStatus } from '@/components/release-status'
 import { asCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
 import { LEVELS, progress, SHOWN } from '@/lib/industry'
 import type { MetricCode } from '@/lib/metrics'
-import { INDUSTRY, screens, UPLOAD } from '@/lib/roles'
+import { INDUSTRY, screens } from '@/lib/roles'
 
 export const metadata: Metadata = { title: INDUSTRY.name }
 
@@ -34,20 +37,17 @@ export default async function Industry({ searchParams }: { searchParams: Promise
   const all = now.filter((r) => r.segment === '*')
   const goals = all.filter((r) => r.target_state !== 'NONE')
   const others = all.filter((r) => r.target_state === 'NONE' && (SHOWN as string[]).includes(r.metric_code))
-  const counts = Object.entries(LEVELS).map(([level, name]) => [name, goals.filter((r) => r.achievement_level === level).length] as const)
   const unknown = goals.filter((r) => !r.achievement_level).length
+  const counts = [
+    ...Object.entries(LEVELS).map(([level, name]) => ({ name, tone: LEVEL_TONE[level as keyof typeof LEVELS], count: goals.filter((r) => r.achievement_level === level).length })),
+    ...(unknown ? [{ name: '달성률 없음', tone: 'mute', count: unknown }] : []),
+  ]
   const jobs = (key = '*') => now.find((r) => r.metric_code === 'EMP_RATE' && r.segment === key)
   return (
     <>
-      <h1>{INDUSTRY.name}</h1>
-      <ReleaseStatus release={status} version={rows[0]?.formula_version} />
-      <p>
-        <Link href={UPLOAD.href}>{UPLOAD.name}</Link>
-      </p>
-      {year === undefined ? (
-        <p className="empty">보여줄 실적이 없습니다. 처음 게시하면 여기에 나타납니다.</p>
-      ) : (
-        <>
+      <IndustryNav />
+      <PageHead title={INDUSTRY.name} lead="사업 목표에 얼마나 다가갔는지, 미달이 걱정되는 지표가 무엇인지 확인합니다.">
+        {year !== undefined && (
           <nav className="years" aria-label="연도">
             {years.map((y) => (
               <Link key={y} href={`/industry?year=${y}`} aria-current={y === year ? 'page' : undefined}>
@@ -55,18 +55,26 @@ export default async function Industry({ searchParams }: { searchParams: Promise
               </Link>
             ))}
           </nav>
-          <section aria-labelledby="goals">
+        )}
+      </PageHead>
+      <ReleaseStatus release={status} version={rows[0]?.formula_version} />
+      {year === undefined ? (
+        <p className="empty">보여줄 실적이 없습니다. 처음 게시하면 여기에 나타납니다.</p>
+      ) : (
+        <>
+          <section className="section-card" aria-labelledby="goals">
             <h2 id="goals">목표 대비 실적</h2>
             {goals.length ? (
               <>
-                <dl className="facts counts">
-                  {[...counts, ...(unknown ? [['달성률 없음', unknown] as const] : [])].map(([name, n]) => (
-                    <div key={name}>
+                <dl className="counts">
+                  {counts.map(({ name, tone, count }) => (
+                    <div key={name} className={tone}>
                       <dt>{name}</dt>
-                      <dd>{n}개</dd>
+                      <dd>{count}개</dd>
                     </div>
                   ))}
                 </dl>
+                <StatusMixBar parts={counts} />
                 <ProgressTable name="목표 대비 실적" head="지표" rows={goals} title={nameOf} />
                 <p className="help">지표를 누르면 분자와 분모, 값을 만든 실행과 파일을 볼 수 있습니다. 목표는 산학협력 실적 파일의 '사업목표' 시트에서 옵니다.</p>
               </>
@@ -85,7 +93,7 @@ export default async function Industry({ searchParams }: { searchParams: Promise
             </section>
           )}
           {jobs('INTERN') && (
-            <section aria-labelledby="interns">
+            <section className="section-card" aria-labelledby="interns">
               <h2 id="interns">
                 현장실습 참여 여부별 취업률 <span className="scope">{year}년 졸업자</span>
               </h2>
@@ -93,7 +101,7 @@ export default async function Industry({ searchParams }: { searchParams: Promise
               <p className="help">두 집단의 차이이며 실습의 효과를 뜻하지 않습니다. 취업 의지가 높은 학생이 더 많이 참여했을 수 있습니다.</p>
             </section>
           )}
-          <section aria-labelledby="terms">
+          <section className="section-card" aria-labelledby="terms">
             <h2 id="terms">표시의 뜻</h2>
             <dl className="terms">
               <dt>달성, 진행, 미달 주의</dt>

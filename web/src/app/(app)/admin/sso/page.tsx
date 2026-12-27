@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { ActionForm } from '@/components/action-form'
+import { PageHead } from '@/components/page-head'
 import { Table } from '@/components/table'
 import { issuers, universities } from '@/lib/admin'
 import { SSO } from '@/lib/roles'
@@ -13,8 +14,8 @@ export default async function SsoSettings() {
   if (!found) return null
   return (
     <>
-      <h1>{SSO.name}</h1>
-      <section aria-labelledby="list">
+      <PageHead title={SSO.name} lead="대학마다 다른 로그인 서버를 이어 줍니다." />
+      <section className="section-card" aria-labelledby="list">
         <h2 id="list">등록한 로그인 서버</h2>
         {found.list.length === 0 ? (
           <p className="empty thin">등록한 로그인 서버가 없습니다. 체험 로그인만 쓸 수 있습니다.</p>
@@ -48,7 +49,7 @@ export default async function SsoSettings() {
           </details>
         ))}
       </section>
-      <section aria-labelledby="add">
+      <section className="section-card" aria-labelledby="add">
         <h2 id="add">새 로그인 서버 등록</h2>
         <ActionForm action={addIssuer} submit="등록" disabled={found.demo} label="새 로그인 서버 등록">
           <label>

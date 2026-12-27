@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg'
+import type { Tone } from '@/components/badge'
 import type { Role } from './roles'
 
 /** 학생 화면이 보여주는 것. 어느 학생이 보이는지는 RLS가 정한다 (데이터 설계서 10장).
@@ -7,7 +8,9 @@ import type { Role } from './roles'
 export const PAGE = 50
 
 export const STATUS: Record<string, string> = { ENROLLED: '재학', ON_LEAVE: '휴학', COMPLETED: '수료', GRADUATED: '졸업', WITHDRAWN: '제적·자퇴' }
+export const STATUS_TONE: Record<string, Tone> = { ENROLLED: 'info', ON_LEAVE: 'warn', COMPLETED: 'mute', GRADUATED: 'good', WITHDRAWN: 'mute' }
 export const PROGRESS: Record<string, string> = { IN_PROGRESS: '진행 중', COMPLETED: '이수', DROPPED: '중도 포기' }
+export const PROGRESS_TONE: Record<string, Tone> = { IN_PROGRESS: 'info', COMPLETED: 'good', DROPPED: 'warn' }
 export const OUTCOMES: Record<string, string> = {
   EMP_HEALTH_INS: '취업: 건강보험 직장가입자',
   EMP_OVERSEAS: '취업: 해외취업자',

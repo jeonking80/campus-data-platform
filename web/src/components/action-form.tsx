@@ -11,7 +11,7 @@ export function ActionForm({ action, submit, disabled, label, children }: { acti
     <form action={run} aria-label={label} onReset={(e) => !result?.ok && e.preventDefault()}>
       <fieldset className="search" disabled={disabled || pending}>
         {children}
-        <button className="button" type="submit">
+        <button className="button primary" type="submit">
           {submit}
         </button>
       </fieldset>

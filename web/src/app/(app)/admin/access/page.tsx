@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { moment } from '@/components/change-table'
+import { PageHead } from '@/components/page-head'
 import { Pager } from '@/components/pager'
 import { Table } from '@/components/table'
 import { accesses, PAGE, pageNumber, RESOURCES } from '@/lib/admin'
@@ -31,8 +32,8 @@ export default async function AccessLog({ searchParams }: { searchParams: Promis
   if (!rows) return null
   return (
     <>
-      <h1>{ACCESS.name}</h1>
-      <form className="search" role="search">
+      <PageHead title={ACCESS.name} lead="누가 언제 어떤 학생의 정보를 보았는지 확인합니다." />
+      <form className="search panel" role="search">
         <label>
           시작일
           <input name="from" type="date" defaultValue={filter.from} />
@@ -67,11 +68,11 @@ export default async function AccessLog({ searchParams }: { searchParams: Promis
           학생의 가명 키
           <input name="student" defaultValue={student} maxLength={36} size={38} />
         </label>
-        <button className="button" type="submit">
+        <button className="button primary" type="submit">
           찾기
         </button>
       </form>
-      <section aria-label={ACCESS.name}>
+      <section className="section-card" aria-label={ACCESS.name}>
         {rows.length === 0 ? (
           <p className="empty">{mistake ? '가명 키의 모양이 아닙니다.' : '조건에 맞는 기록이 없습니다.'}</p>
         ) : (

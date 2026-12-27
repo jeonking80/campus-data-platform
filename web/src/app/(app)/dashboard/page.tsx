@@ -1,7 +1,9 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { TrendChart } from '@/components/charts'
 import { Rates, MetricTable, Tile } from '@/components/metric'
+import { PageHead } from '@/components/page-head'
 import { ReleaseStatus } from '@/components/release-status'
 import { asCurrentUser } from '@/lib/current'
 import { metrics, release } from '@/lib/dashboard'
@@ -32,14 +34,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const employment = EMPLOYMENT.filter((c) => !department || data.rows.some((r) => r.metric_code === c))
   return (
     <>
-      <h1>
-        통합 대시보드{department && <span className="scope"> {department}</span>}
-      </h1>
-      <ReleaseStatus release={status} version={data.version} />
-      {year === undefined ? (
-        <p className="empty">보여줄 지표가 없습니다. 처음 게시하면 여기에 나타납니다.</p>
-      ) : (
-        <>
+      <PageHead
+        title={
+          <>
+            통합 대시보드{department && <span className="scope"> {department}</span>}
+          </>
+        }
+        lead="취업, 교육, 산학협력 성과를 한 화면에서 확인합니다."
+      >
+        {year !== undefined && (
           <nav className="years" aria-label="연도">
             {data.years.map((y) => (
               <Link key={y} href={`/dashboard?year=${y}`} aria-current={y === year ? 'page' : undefined}>
@@ -47,6 +50,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               </Link>
             ))}
           </nav>
+        )}
+      </PageHead>
+      <ReleaseStatus release={status} version={data.version} />
+      {year === undefined ? (
+        <p className="empty">보여줄 지표가 없습니다. 처음 게시하면 여기에 나타납니다.</p>
+      ) : (
+        <>
           <Group id="employment" title="취업" scope={`${year}년 졸업자`} state={data.row('EMP_RATE', year)?.period_state}>
             {employment.map((c) => (
               <Tile key={c} code={c} row={data.row(c, year)} />
@@ -65,18 +75,19 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 ))}
               </Group>
 
-              <section aria-labelledby="by-department">
+              <section className="section-card" aria-labelledby="by-department">
                 <h2 id="by-department">학과별 취업률</h2>
                 <Rates code="EMP_RATE" departments={data.departments(['EMP_RATE'], year)} rowOf={(d) => data.row('EMP_RATE', year, d)} />
               </section>
-              <section aria-labelledby="learning">
+              <section className="section-card" aria-labelledby="learning">
                 <h2 id="learning">학과별 교육 이수 현황</h2>
                 <MetricTable head="학과" codes={EDUCATION} lines={data.departments(EDUCATION, year).map((d) => ({ ...d, rowOf: (c) => data.row(c, year, d.key) }))} />
               </section>
             </>
           )}
-          <section aria-labelledby="by-year">
+          <section className="section-card" aria-labelledby="by-year">
             <h2 id="by-year">졸업연도별 취업 지표</h2>
+            <TrendChart codes={employment} years={data.years} rowOf={(c, y) => data.row(c, y)} />
             <MetricTable
               head="졸업연도"
               codes={employment}
@@ -84,7 +95,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             />
           </section>
           {!department && (
-            <section aria-labelledby="quality">
+            <section className="section-card" aria-labelledby="quality">
               <h2 id="quality">취업 통계에서 확인이 필요한 인원</h2>
               <MetricTable
                 head="졸업연도"
@@ -98,7 +109,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </section>
           )}
 
-          <section aria-labelledby="terms">
+          <section className="section-card" aria-labelledby="terms">
             <h2 id="terms">표시의 뜻</h2>
             <dl className="terms">
               <dt>비공개</dt>
@@ -120,7 +131,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 function Group({ id, title, scope, state, children }: { id: string; title: string; scope: string; state: keyof typeof PERIOD | null | undefined; children: React.ReactNode }) {
   const note = state && PERIOD[state]
   return (
-    <section aria-labelledby={id}>
+    <section className={`group ${id}`} aria-labelledby={id}>
       <h2 id={id}>
         {title} <span className="scope">{scope}</span>
         {note && <span className="tag">{note}</span>}

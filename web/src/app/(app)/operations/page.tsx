@@ -1,9 +1,11 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { Badge } from '@/components/badge'
+import { PageHead } from '@/components/page-head'
 import { Table } from '@/components/table'
 import { asCurrentUser } from '@/lib/current'
 import { SOURCES } from '@/lib/dashboard'
-import { balanced, type Counts, days, FAILURES, ITEMS, items, publications, REASONS, reasons, type Run, runs, STATUS, TABLES, type YearCount, yearCounts } from '@/lib/operations'
+import { balanced, type Counts, days, FAILURES, ITEMS, items, publications, REASONS, reasons, type Run, runs, STATUS, STATUS_TONE, TABLES, type YearCount, yearCounts } from '@/lib/operations'
 import { OPERATIONS, screens } from '@/lib/roles'
 
 export const metadata: Metadata = { title: OPERATIONS.name }
@@ -50,8 +52,18 @@ export default async function Operations({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <h1>{OPERATIONS.name}</h1>
-      <section aria-labelledby="published">
+      <PageHead title={OPERATIONS.name} lead="매일 모은 데이터가 빠짐없이 들어왔는지, 격리한 행은 왜 격리했는지 확인합니다.">
+        {found.day !== null && (
+          <nav className="years" aria-label="기준일">
+            {found.list.map((d) => (
+              <Link key={d} href={`/operations?day=${d}`} aria-current={d === found.day ? 'page' : undefined}>
+                {d}
+              </Link>
+            ))}
+          </nav>
+        )}
+      </PageHead>
+      <section className="section-card" aria-labelledby="published">
         <h2 id="published">게시 상태</h2>
         <Table name="게시 상태" head={['대학', '보이는 기준일', '게시 시각', '마지막 시도', '결과']}>
           {found.published.map((p) => (
@@ -61,9 +73,9 @@ export default async function Operations({ searchParams }: { searchParams: Promi
               <td>{p.published_at ? time.format(p.published_at) : '–'}</td>
               <td>{p.attempt ? `${p.attempt} 기준` : '–'}</td>
               <td>
-                {p.status === 'SUCCEEDED' && '게시함'}
-                {p.status === 'FAILED' && <strong className="bad">갱신 실패: {names(p.failed ?? [])}</strong>}
-                {!p.status && '게시한 적 없음'}
+                {p.status === 'SUCCEEDED' && <Badge tone="good">게시함</Badge>}
+                {p.status === 'FAILED' && <Badge tone="crit">갱신 실패: {names(p.failed ?? [])}</Badge>}
+                {!p.status && <Badge tone="mute">게시한 적 없음</Badge>}
               </td>
             </tr>
           ))}
@@ -74,15 +86,8 @@ export default async function Operations({ searchParams }: { searchParams: Promi
         <p className="empty">실행 이력이 없습니다. 처음 게시하면 여기에 나타납니다.</p>
       ) : (
         <>
-          <nav className="years" aria-label="기준일">
-            {found.list.map((d) => (
-              <Link key={d} href={`/operations?day=${d}`} aria-current={d === found.day ? 'page' : undefined}>
-                {d}
-              </Link>
-            ))}
-          </nav>
           {universities.map((university) => (
-            <section key={university} aria-label={`${university} 원천별 실행`}>
+            <section key={university} className="section-card" aria-label={`${university} 원천별 실행`}>
               <h2>
                 {university} <span className="scope">{found.day} 원천별 실행</span>
               </h2>
@@ -93,7 +98,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
             입력은 그 실행이 읽은 행입니다. <strong>입력 = 적재 + 격리 + 다시 읽은 중복</strong>이 맞지 않으면 승인하지 않습니다. &lsquo;이전 격리&rsquo;는 전에 읽었지만 아직 해결되지 않은 것으로, 이번에 새로 격리한 건수에는 들어 있지 않습니다.
           </p>
 
-          <section aria-labelledby="by-year">
+          <section className="section-card" aria-labelledby="by-year">
             <h2 id="by-year">취업 등록의 조사연도별 건수</h2>
             <Table name="취업 등록의 조사연도별 건수" head={['대학', '조사연도', ...COUNT_HEAD]}>
               {employment.map(({ university, own }) =>
@@ -118,7 +123,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
             <p className="help">그날 마지막으로 검증한 실행의 건수입니다. 파일 하나에 여러 조사연도가 들어 있습니다. 연도가 비었거나 틀린 행은 &lsquo;알 수 없음&rsquo;으로 셉니다.</p>
           </section>
 
-          <section aria-labelledby="reasons">
+          <section className="section-card" aria-labelledby="reasons">
             <h2 id="reasons">격리 사유</h2>
             {found.reasons.length ? (
               <>
@@ -129,7 +134,9 @@ export default async function Operations({ searchParams }: { searchParams: Promi
                       <td>{TABLES[r.source_table] ?? r.source_table}</td>
                       <td>{r.column_name ?? '–'}</td>
                       <td>{REASONS[r.reason_code] ?? r.reason_code}</td>
-                      <td>{r.is_derived ? '파생' : '원인'}</td>
+                      <td>
+                        <Badge tone={r.is_derived ? 'mute' : 'warn'}>{r.is_derived ? '파생' : '원인'}</Badge>
+                      </td>
                       <td className="number">{number(r.count)}</td>
                     </tr>
                   ))}
@@ -187,7 +194,7 @@ function CountCells({ counts }: { counts: Counts }) {
           {number(n)}
         </td>
       ))}
-      <td>{ok === null ? '–' : ok ? '맞음' : <strong className="bad">맞지 않음</strong>}</td>
+      <td>{ok === null ? '–' : <Badge tone={ok ? 'good' : 'crit'}>{ok ? '맞음' : '맞지 않음'}</Badge>}</td>
     </>
   )
 }
@@ -219,7 +226,7 @@ function RunTable({ name, runs }: { name: string; runs: Run[] }) {
             {r.published && <span className="tag">게시에 사용</span>}
           </th>
           <td>
-            {r.status === 'ACCEPTED' ? STATUS[r.status] : <strong className="bad">{STATUS[r.status] ?? r.status}</strong>}
+            <Badge tone={STATUS_TONE[r.status] ?? 'mute'}>{STATUS[r.status] ?? r.status}</Badge>
             {r.error_code && `: ${FAILURES[r.error_code] ?? r.error_code}`}
             {r.status === 'BLOCKED' && ': 기준 초과, 승인 필요'}
           </td>

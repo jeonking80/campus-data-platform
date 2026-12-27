@@ -1,7 +1,10 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { GoalGauge, YearGoalBars } from '@/components/charts'
+import { IndustryNav } from '@/components/industry-nav'
 import { Max } from '@/components/metric'
+import { PageHead } from '@/components/page-head'
 import { Level, ProgressTable } from '@/components/progress'
 import { ReleaseStatus } from '@/components/release-status'
 import { Table } from '@/components/table'
@@ -9,7 +12,7 @@ import { asCurrentUser } from '@/lib/current'
 import { release, SOURCES } from '@/lib/dashboard'
 import { achievement, growth, known, origin, origins, period, progress, reason, target } from '@/lib/industry'
 import { amount, change, METRICS, PERIOD, PERIOD_HELP, show } from '@/lib/metrics'
-import { INDUSTRY, OPERATIONS, screens } from '@/lib/roles'
+import { COMPANIES, INDUSTRY, OPERATIONS, screens } from '@/lib/roles'
 
 export const metadata: Metadata = { title: INDUSTRY.name }
 
@@ -39,7 +42,7 @@ export default async function Metric({ params, searchParams }: { params: Promise
   const goal = row.target_state !== 'NONE'
   const file = found.status.industryReceivedAt
   const facts = (items: [string, React.ReactNode][]) => (
-    <dl className="facts card">
+    <dl className="facts pairs">
       {items.map(([name, value]) => (
         <div key={name}>
           <dt>{name}</dt>
@@ -50,15 +53,25 @@ export default async function Metric({ params, searchParams }: { params: Promise
   )
   return (
     <>
-      <div>
-        <Link href={`/industry?year=${row.ref_year}`}>{INDUSTRY.name}</Link>
-        <h1>
-          {metric.name}
-          <Max code={code} />
-        </h1>
-      </div>
+      <IndustryNav />
+      <PageHead
+        back={<Link href={`/industry?year=${row.ref_year}`}>{INDUSTRY.name}</Link>}
+        title={
+          <>
+            {metric.name}
+            <Max code={code} />
+          </>
+        }
+        lead="실적이 어떤 자료에서 어떻게 계산됐는지 확인합니다."
+      >
+        {(code === 'COMPANY_COUNT' || code.startsWith('INTERN_')) && (
+          <Link className="button" href={COMPANIES.href}>
+            참여 기업 목록 보기
+          </Link>
+        )}
+      </PageHead>
       <ReleaseStatus release={found.status} version={row.formula_version} />
-      <section aria-labelledby="value">
+      <section className="section-card" aria-labelledby="value">
         <h2 id="value">
           실적 <span className="scope">{period(code, row.ref_year)}</span>
           {row.period_state && PERIOD[row.period_state] && <span className="tag">{PERIOD[row.period_state]}</span>}
@@ -73,8 +86,9 @@ export default async function Metric({ params, searchParams }: { params: Promise
         </p>
       </section>
       {goal && (
-        <section aria-labelledby="goal">
+        <section className="section-card" aria-labelledby="goal">
           <h2 id="goal">목표와 비교</h2>
+          <GoalGauge code={code} row={row} />
           {facts([
             ['목표', target(code, row)],
             ['달성률', achievement(row)],
@@ -85,11 +99,12 @@ export default async function Metric({ params, searchParams }: { params: Promise
           <p className="help">{reason(row) ?? '달성률은 화면에 보이는 실적 ÷ 목표입니다.'}</p>
         </section>
       )}
-      <section aria-labelledby="years">
+      <section className="section-card" aria-labelledby="years">
         <h2 id="years">연도별 실적</h2>
+        <YearGoalBars code={code} rows={found.rows} year={row.ref_year} />
         <ProgressTable name="연도별 실적" head="연도" rows={found.rows} title={(r) => `${r.ref_year}년`} />
       </section>
-      <section aria-labelledby="origin">
+      <section className="section-card" aria-labelledby="origin">
         <h2 id="origin">이 값을 만든 원천</h2>
         {found.runs.length ? (
           <Table name="이 값을 만든 원천" head={['원천', '쓰임', '실행 번호', '기준일', '끝난 시각', '입력', '적재', '격리']}>

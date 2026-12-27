@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Ask } from '@/components/ask'
+import { PageHead } from '@/components/page-head'
 import { ReleaseStatus } from '@/components/release-status'
 import { EXAMPLES } from '@/lib/ai/examples'
 import { llmReady } from '@/lib/ai/llm'
@@ -21,11 +22,11 @@ export default async function Analysis() {
     )
   return (
     <>
-      <h1>{AI.name}</h1>
+      <PageHead title={AI.name} lead="성과 지표와 규정을 말하듯 묻고, 근거와 함께 답을 받습니다." />
       <ReleaseStatus release={status} />
       {!llmReady() && <p className="alert">이 주소에는 AI가 연결되어 있지 않습니다. 물으면 미리 준비한 예시 답변을 보여줍니다. 예시의 숫자는 이 대학의 실적이 아닙니다.</p>}
       <Ask examples={EXAMPLES.map((e) => e.question)} />
-      <section aria-labelledby="how">
+      <section className="section-card" aria-labelledby="how">
         <h2 id="how">답을 만드는 방법</h2>
         <dl className="terms">
           <dt>조회 범위</dt>

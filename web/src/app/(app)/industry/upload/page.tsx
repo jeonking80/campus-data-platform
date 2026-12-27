@@ -1,12 +1,15 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ActionForm } from '@/components/action-form'
+import { Badge } from '@/components/badge'
 import { FileInput } from '@/components/file-input'
+import { IndustryNav } from '@/components/industry-nav'
+import { PageHead } from '@/components/page-head'
 import { Table } from '@/components/table'
 import { asCurrentUser } from '@/lib/current'
 import { checks } from '@/lib/industry'
 import example from '@/lib/industry-example.json'
-import { FAILURES, REASONS, STATUS, TABLES } from '@/lib/operations'
+import { FAILURES, REASONS, STATUS, STATUS_TONE, TABLES } from '@/lib/operations'
 import { INDUSTRY, OPERATIONS, screens, UPLOAD } from '@/lib/roles'
 import { inbox } from '@/lib/upload'
 import { submitIndustry } from './actions'
@@ -27,12 +30,10 @@ export default async function Upload() {
   const open = inbox() !== null
   return (
     <>
-      <div>
-        <Link href={INDUSTRY.href}>{INDUSTRY.name}</Link>
-        <h1>{UPLOAD.name}</h1>
-      </div>
+      <IndustryNav />
+      <PageHead title={UPLOAD.name} lead="사업단이 정리한 실적 엑셀을 검사하고, 잘못된 행은 사유와 함께 격리합니다." />
       {open && found.staff && (
-        <section aria-labelledby="send">
+        <section className="section-card" aria-labelledby="send">
           <h2 id="send">파일 고르기</h2>
           <ActionForm action={submitIndustry} submit="올리기" disabled={false} label={UPLOAD.name}>
             <FileInput name="file" label="산학협력 실적 엑셀 (.xlsx, 10MB까지)" />
@@ -46,7 +47,7 @@ export default async function Upload() {
       {!open && (
         <>
           <p className="alert">이 주소에서는 파일을 받지 않습니다. 준비한 예시 파일을 실제 검증 코드로 검사한 결과이며, 이 대학의 실적에는 들어 있지 않습니다.</p>
-          <section aria-labelledby="example">
+          <section className="section-card" aria-labelledby="example">
             <h2 id="example">예시 파일의 검증 결과</h2>
             <Table name="예시 파일의 건수" head={['시트', '입력', '적재', '격리']}>
               {example.tables.map((t) => (
@@ -59,7 +60,7 @@ export default async function Upload() {
               ))}
             </Table>
           </section>
-          <section aria-labelledby="wrong">
+          <section className="section-card" aria-labelledby="wrong">
             <h2 id="wrong">예시 파일에서 격리한 행</h2>
             <Table name="예시 파일에서 격리한 행" head={['시트', '엑셀의 행', '열', '사유']}>
               {example.items.map((r) => (
@@ -75,7 +76,7 @@ export default async function Upload() {
           </section>
         </>
       )}
-      <section aria-labelledby="checks">
+      <section className="section-card" aria-labelledby="checks">
         <h2 id="checks">최근 검사 결과</h2>
         {found.checks.length ? (
           <Table name="최근 검사 결과" head={['기준일', '결과', '입력', '적재', '격리', '실행 번호']}>
@@ -83,7 +84,7 @@ export default async function Upload() {
               <tr key={r.run_id}>
                 <th scope="row">{found.operations ? <Link href={`${OPERATIONS.href}?day=${r.day}`}>{r.day}</Link> : r.day}</th>
                 <td>
-                  {STATUS[r.status]}
+                  <Badge tone={STATUS_TONE[r.status] ?? 'mute'}>{STATUS[r.status]}</Badge>
                   {r.error_code && ` (${FAILURES[r.error_code] ?? r.error_code})`}
                 </td>
                 <td className="number">{count(r.read_count)}</td>

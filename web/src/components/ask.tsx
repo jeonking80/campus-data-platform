@@ -58,7 +58,7 @@ export function Ask({ examples }: { examples: string[] }) {
     })
   return (
     <>
-      <section aria-labelledby="ask">
+      <section className="panel" aria-labelledby="ask">
         <h2 id="ask">질문하기</h2>
         <form
           className="ask"
@@ -77,7 +77,7 @@ export function Ask({ examples }: { examples: string[] }) {
               {voice.state === 'off' ? '말로 묻기' : voice.state === 'listening' ? '그만 말하기' : '취소'}
             </button>
           )}
-          <button className="button" type="submit" disabled={busy}>
+          <button className="button primary" type="submit" disabled={busy}>
             묻기
           </button>
         </form>
@@ -88,7 +88,7 @@ export function Ask({ examples }: { examples: string[] }) {
               브라우저에 들어 있는 음성 인식을 씁니다. <strong>말소리가 브라우저를 만든 회사의 서버로 보내질 수 있습니다.</strong> 이 플랫폼은 말소리를 받거나 저장하지 않습니다. 학생의 이름이나 학번을 말하지 마세요.
             </p>
             <div className="chips">
-              <button className="button" type="button" autoFocus onClick={listen}>
+              <button className="button primary" type="button" autoFocus onClick={listen}>
                 말하기 시작
               </button>
               <button className="button" type="button" onClick={() => setNotice('unread')}>

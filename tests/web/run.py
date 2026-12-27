@@ -46,6 +46,14 @@ def fill(gaon):
         gaon.program(p, 2024)
 
 
+def companies(gaon, nuri):
+    """협약 상태가 모두 있고 두 쪽이 되는 기업. 게시 기준일은 2026-12-20이고, 만료 임박은 그날부터 60일 뒤까지다"""
+    ends = (date(2028, 2, 29), None, date(2026, 12, 19), date(2026, 12, 20), date(2027, 2, 18), date(2027, 2, 19))
+    for n in range(30):
+        gaon.add("company", company_key=f"G-{n:04}", name=f"시험정밀{n:04}", sido_code=("KR-26", "KR-11", "KR-41")[n % 3], agreement_from=date(2023, 3, 1), agreement_to=ends[n % 6])
+    nuri.add("company", company_key="N-0001", name="누리에만있는기업", sido_code="KR-50", agreement_from=date(2024, 1, 1), agreement_to=None)
+
+
 # 학번의 끝자리. 셋 다 교수의 담당 학생이고 4학년이다. SCRIPT는 실습에도 참여했다
 FORMULA, SCRIPT, FAILS = 33, 45, 37
 
@@ -110,6 +118,7 @@ def seed(admin, name, ops_login, folder):
     world = World(admin, name, ops_login, folder)
     gaon = world.schools["GAON"]
     fill(gaon)
+    companies(gaon, world.schools["NURI"])
     gaon.bad = {"EMPLOYMENT": bad(3, "DUPLICATE_EXACT", record="70") + [{**r, "row_no": 950} for r in bad(1, "STUDENT_NOT_FOUND", "STUDENT_NO", record="71")],
                 "GRADE": bad(2, "RANGE_INVALID", "SCORE", record="80"), "INTERNSHIP": bad(105, "PARENT_QUARANTINED", derived=True, record="I-")}
     world.schools["NURI"].bad = {"GRADE": bad(2, "RANGE_INVALID", "SCORE", record="90")}

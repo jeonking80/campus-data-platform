@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { Badge } from '@/components/badge'
+import { PageHead } from '@/components/page-head'
 import { Pager } from '@/components/pager'
 import { ReleaseStatus } from '@/components/release-status'
 import { Table } from '@/components/table'
@@ -8,7 +10,7 @@ import { asCurrentUser } from '@/lib/current'
 import { release } from '@/lib/dashboard'
 import { MINE, screens, STUDENTS } from '@/lib/roles'
 import { address, searched, STUDENT_SEARCH } from '@/lib/search'
-import { cells, COLUMNS, count, departments, list, PAGE, STATUS } from '@/lib/students'
+import { cells, COLUMNS, count, departments, list, PAGE, STATUS, STATUS_TONE } from '@/lib/students'
 import { search } from './actions'
 
 export const metadata: Metadata = { title: STUDENTS.name }
@@ -41,7 +43,7 @@ export default async function Students({ searchParams }: { searchParams: Promise
   const to = (n: number) => address(STUDENTS.href, { department: filter.department, status: filter.status, page: n })
   return (
     <>
-      <h1>{STUDENTS.name}</h1>
+      <PageHead title={STUDENTS.name} lead="학생을 찾아 학사, 취업, 현장실습, 비교과 이력을 확인합니다." />
       {found.status && <ReleaseStatus release={found.status} />}
       {asked.limited === '1' && (
         <p className="alert" role="alert">
@@ -52,8 +54,8 @@ export default async function Students({ searchParams }: { searchParams: Promise
         <p className="empty">아직 학생 정보를 올리지 않았습니다.</p>
       ) : (
         <>
-          <form className="search" action={search} role="search">
-            <label>
+          <form className="search panel" action={search} role="search">
+            <label className="grow">
               이름 또는 학번
               <input key={q} name="q" type="search" defaultValue={q} maxLength={50} autoComplete="off" />
             </label>
@@ -79,11 +81,11 @@ export default async function Students({ searchParams }: { searchParams: Promise
                 ))}
               </select>
             </label>
-            <button className="button" type="submit">
+            <button className="button primary" type="submit">
               찾기
             </button>
           </form>
-          <section aria-labelledby="found">
+          <section className="section-card" aria-labelledby="found">
             <div className="bar-row">
               <h2 id="found">
                 학생 {total.toLocaleString('ko-KR')}명 {pages > 1 && <span className="scope">{`${pages}쪽 가운데 ${page}쪽`}</span>}
@@ -115,7 +117,7 @@ export default async function Students({ searchParams }: { searchParams: Promise
                         </Link>
                       </th>
                       {rest.map((value, i) => (
-                        <td key={COLUMNS[i + 2]}>{value}</td>
+                        <td key={COLUMNS[i + 2]}>{COLUMNS[i + 2] === '학적 상태' ? <Badge tone={STATUS_TONE[s.status_code] ?? 'mute'}>{value}</Badge> : value}</td>
                       ))}
                     </tr>
                   )

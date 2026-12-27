@@ -2,7 +2,9 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ActionForm } from '@/components/action-form'
+import { Badge } from '@/components/badge'
 import { ChangeTable } from '@/components/change-table'
+import { PageHead } from '@/components/page-head'
 import { account, changes, PAGE, STAFF, STATES } from '@/lib/admin'
 import { ACCOUNTS, ROLES } from '@/lib/roles'
 import { changeRole, renameAccount, setActive } from '../../actions'
@@ -21,33 +23,35 @@ export default async function AccountDetail({ params }: { params: Promise<{ id: 
   const key = <input type="hidden" name="id" value={a.user_id} />
   return (
     <>
-      <div>
-        <Link href={ACCOUNTS.href} prefetch={false}>
-          {ACCOUNTS.name}
-        </Link>
-        <h1>{a.display_name || `계정 ${a.user_id}`}</h1>
-      </div>
-      <dl className="facts card">
+      <PageHead
+        back={
+          <Link href={ACCOUNTS.href} prefetch={false}>
+            {ACCOUNTS.name}
+          </Link>
+        }
+        title={a.display_name || `계정 ${a.user_id}`}
+      />
+      <dl className="facts pairs card">
         {[
           ['계정 번호', a.user_id],
           ['소속', a.university ?? '플랫폼'],
           ['역할', ROLES[a.role]],
-          ['상태', a.is_active ? STATES.active : STATES.stopped],
+          ['상태', <Badge key="s" tone={a.is_active ? 'good' : 'crit'}>{a.is_active ? STATES.active : STATES.stopped}</Badge>],
           ['로그인 서버', a.issuer],
           ['사용자 식별값', a.subject],
         ].map(([name, value]) => (
-          <div key={name}>
+          <div key={String(name)}>
             <dt>{name}</dt>
             <dd>{value}</dd>
           </div>
         ))}
       </dl>
-      <section aria-labelledby="edit">
+      <section className="section-card" aria-labelledby="edit">
         <h2 id="edit">바꾸기</h2>
         {own ? (
           <p className="empty thin">자신의 계정은 바꿀 수 없습니다. 다른 관리자에게 요청하세요.</p>
         ) : (
-          <div className="card forms">
+          <div className="forms">
             <ActionForm action={renameAccount} submit="이름 저장" disabled={user.demo} label="이름 바꾸기">
               {key}
               <label>
@@ -78,7 +82,7 @@ export default async function AccountDetail({ params }: { params: Promise<{ id: 
           </div>
         )}
       </section>
-      <section aria-labelledby="history">
+      <section className="section-card" aria-labelledby="history">
         <h2 id="history">이 계정의 변경 이력</h2>
         {found.changes.length === 0 ? <p className="empty thin">남아 있는 이력이 없습니다.</p> : <ChangeTable name="이 계정의 변경 이력" rows={found.changes.slice(0, PAGE)} />}
       </section>

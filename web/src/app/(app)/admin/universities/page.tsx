@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { ActionForm } from '@/components/action-form'
+import { PageHead } from '@/components/page-head'
 import { Table } from '@/components/table'
 import { universities } from '@/lib/admin'
 import { UNIVERSITIES } from '@/lib/roles'
@@ -28,8 +29,8 @@ export default async function Universities() {
   if (!found) return null
   return (
     <>
-      <h1>{UNIVERSITIES.name}</h1>
-      <section aria-labelledby="list">
+      <PageHead title={UNIVERSITIES.name} lead="플랫폼을 함께 쓰는 대학을 관리합니다." />
+      <section className="section-card" aria-labelledby="list">
         <h2 id="list">등록한 대학</h2>
         <Table name="등록한 대학" head={['번호', '코드', '이름', '지역', '로그인 서버']}>
           {found.list.map((u) => (
@@ -56,7 +57,7 @@ export default async function Universities() {
           </details>
         ))}
       </section>
-      <section aria-labelledby="add">
+      <section className="section-card" aria-labelledby="add">
         <h2 id="add">새 대학 등록</h2>
         <ActionForm action={addUniversity} submit="등록" disabled={found.demo} label="새 대학 등록">
           <label>

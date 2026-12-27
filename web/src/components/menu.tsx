@@ -2,6 +2,9 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { Icon, type IconName } from './icons'
+
+const ICONS: Record<string, IconName> = { '/dashboard': 'dashboard', '/industry': 'industry', '/operations': 'operations', '/students': 'students', '/ai': 'ai', '/admin': 'admin' }
 
 export function Menu({ screens }: { screens: { href: string; name: string }[] }) {
   const path = usePathname()
@@ -10,6 +13,7 @@ export function Menu({ screens }: { screens: { href: string; name: string }[] })
     <nav aria-label="주 메뉴">
       {screens.map(({ href, name }) => (
         <Link key={href} href={href} prefetch={false} aria-current={path === href || path.startsWith(`${href}/`) ? 'page' : undefined}>
+          <Icon name={ICONS[href] ?? 'user'} />
           {name}
         </Link>
       ))}
