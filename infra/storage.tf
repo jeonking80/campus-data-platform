@@ -57,8 +57,14 @@ resource "aws_s3_bucket_policy" "https_only" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
-  for_each = { for name, days in local.buckets : name => days if length(days) > 0 }
+  for_each = local.buckets
   bucket   = aws_s3_bucket.this[each.key].bucket
+  rule { # 올리다 만 조각은 보이지 않게 남아 요금이 나간다
+    id     = "abort-uploads"
+    status = "Enabled"
+    filter { prefix = "" }
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
   dynamic "rule" {
     for_each = each.value
     content {
@@ -66,7 +72,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
       status = "Enabled"
       filter { prefix = rule.key }
       expiration { days = rule.value }
-      abort_incomplete_multipart_upload { days_after_initiation = 1 }
     }
   }
 }

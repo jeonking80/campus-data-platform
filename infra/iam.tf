@@ -1,9 +1,8 @@
 # 권한. 역할과 정책을 모두 이 목록으로 만들어 tests/design.tftest.hcl이 빠짐없이 검사한다.
 locals {
-  read  = ["s3:GetObject"]
-  write = ["s3:GetObject", "s3:PutObject"]
-  # 정제 작업은 임시 파일을 쓰고 지운다
-  replace = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+  read    = ["s3:GetObject"]
+  write   = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"] # 뒤의 둘은 큰 파일을 나눠 올릴 때 쓴다
+  replace = concat(local.write, ["s3:DeleteObject"])                                                   # 정제 작업은 임시 파일을 쓰고 지운다
 
   # 버킷마다 할 수 있는 일. 로컬 저장소의 접근 키와 같다 (scripts/init_env.py, 데이터 설계서 5장)
   lake_access = {
@@ -33,6 +32,7 @@ locals {
     refiner = concat(local.lake_statements.refiner, [
       { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.this["refiner"].arn] },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = [for g in ["glue-output", "glue-error"] : "${aws_cloudwatch_log_group.this[g].arn}:*"] },
+      { Effect = "Allow", Action = ["logs:CreateLogGroup"], Resource = [for g in ["glue-output", "glue-error"] : aws_cloudwatch_log_group.this[g].arn] }, # 이미 있어도 Glue가 시작할 때 요구할 수 있다
     ])
     # 파이프라인은 저장소를 직접 읽지 못하고, 일마다 맞는 역할로 바꿔 쓴다. 로컬에서 접근 키를 나눠 쓰는 것과 같다
     pipeline = [
@@ -77,7 +77,7 @@ resource "aws_iam_role_policy" "this" {
 resource "aws_iam_policy" "analyst" {
   name = "${var.name}-analyst"
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.lake_statements.analyst, [
-    { Effect = "Allow", Action = ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults", "athena:StopQueryExecution"], Resource = [aws_athena_workgroup.analysis.arn] },
+    { Effect = "Allow", Action = ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults", "athena:StopQueryExecution", "athena:GetWorkGroup"], Resource = [aws_athena_workgroup.analysis.arn] },
     { Effect = "Allow", Action = ["glue:GetDatabase", "glue:GetTable", "glue:GetTables"], Resource = concat(
     ["arn:aws:glue:${var.region}:${local.account}:catalog", aws_glue_catalog_database.refined.arn], [for t in aws_glue_catalog_table.refined : t.arn]) },
   ]) })

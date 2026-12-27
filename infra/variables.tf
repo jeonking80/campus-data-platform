@@ -2,6 +2,10 @@ variable "name" {
   description = "자원 이름의 앞부분. S3 버킷의 이름은 전 세계에서 겹치지 않아야 하므로 옮길 때 정한다"
   type        = string
   default     = "campus-data-platform"
+  validation {
+    condition     = length(var.name) <= 28 # 로드 밸런서의 이름 "<name>-web"은 32자까지다
+    error_message = "name은 28자까지 쓸 수 있습니다"
+  }
 }
 
 variable "region" {

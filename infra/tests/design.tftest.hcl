@@ -42,10 +42,15 @@ run "design" {
     error_message = "암호화하지 않는 버킷이 있습니다"
   }
   assert {
-    condition = jsonencode({ for name, b in aws_s3_bucket_lifecycle_configuration.this : name => { for r in b.rule : one(r.filter).prefix => one(r.expiration).days if r.status == "Enabled" } }) == jsonencode({
-      lake-raw = { "" = 90 }, lake-quarantine = { "" = 90 }, lake-pii = { "student/" = 7, "state/" = 90 }, athena-results = { "" = 1 }
+    condition = jsonencode({ for name, b in aws_s3_bucket_lifecycle_configuration.this : name => { for r in b.rule : one(r.filter).prefix => one(r.expiration).days if r.status == "Enabled" && length(r.expiration) > 0 } }) == jsonencode({
+      lake-raw = { "" = 90 }, lake-quarantine = { "" = 90 }, lake-pii = { "student/" = 7, "state/" = 90 }, athena-results = { "" = 1 }, lake-refined = {}, artifacts = {}
     })
     error_message = "보관 기간이 데이터 설계서와 다릅니다"
+  }
+  assert {
+    condition = alltrue([for name in keys(aws_s3_bucket.this) :
+    anytrue([for r in aws_s3_bucket_lifecycle_configuration.this[name].rule : length(r.abort_incomplete_multipart_upload) > 0 && one(r.filter).prefix == ""])])
+    error_message = "올리다 만 조각을 지우지 않는 버킷이 있습니다"
   }
 
   # ── 권한 ──
@@ -80,6 +85,14 @@ run "design" {
       try(s.Condition.StringEquals["aws:SourceAccount"] == "111122223333" && endswith(s.Principal.Service, ".amazonaws.com"),
     s.Principal.AWS == "arn:aws:iam::111122223333:root" && s.Condition.ArnEquals["aws:PrincipalArn"] == "arn:aws:iam::111122223333:role/campus-data-platform-pipeline")])])
     error_message = "이 계정의 서비스나 파이프라인이 아니어도 맡을 수 있는 역할이 있습니다"
+  }
+
+  assert {
+    condition = contains(flatten([for s in jsondecode(aws_iam_policy.analyst.policy).Statement : s.Action]), "athena:GetWorkGroup") && alltrue([
+      for s in flatten([for p in concat(values(aws_iam_role_policy.this)[*].policy, [aws_iam_policy.analyst.policy]) : jsondecode(p).Statement]) :
+      contains(s.Action, "s3:AbortMultipartUpload") if contains(s.Action, "s3:PutObject")
+    ])
+    error_message = "조회나 큰 파일 쓰기에 필요한 권한이 빠졌습니다"
   }
 
   # ── 기록 ──
@@ -122,7 +135,7 @@ run "design" {
     error_message = "시험한 Glue 버전과 다르거나 정제가 겹쳐 실행될 수 있습니다"
   }
   assert {
-    condition     = aws_glue_catalog_table.refined["student"].parameters["storage.location.template"] == "s3://campus-data-platform-lake-refined/student/univ=$${univ}/as_of=$${as_of}/run=$${run}"
+    condition     = aws_glue_catalog_table.refined["student"].parameters["storage.location.template"] == "s3://campus-data-platform-lake-refined/student/univ=$${univ}/as_of=$${as_of}/run=$${run}/"
     error_message = "Athena가 읽는 경로가 정제 작업이 쓰는 경로와 다릅니다"
   }
   assert {

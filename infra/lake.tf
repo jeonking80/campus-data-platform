@@ -36,7 +36,7 @@ resource "aws_glue_catalog_table" "refined" {
     "projection.univ.type"      = "injected"
     "projection.as_of.type"     = "injected"
     "projection.run.type"       = "injected"
-    "storage.location.template" = "s3://${aws_s3_bucket.this["lake-refined"].bucket}/${each.key}/univ=$${univ}/as_of=$${as_of}/run=$${run}"
+    "storage.location.template" = "s3://${aws_s3_bucket.this["lake-refined"].bucket}/${each.key}/univ=$${univ}/as_of=$${as_of}/run=$${run}/" # 끝의 /가 없으면 Athena가 폴더로 보지 않을 수 있다
   }
   dynamic "partition_keys" {
     for_each = ["univ", "as_of", "run"]
