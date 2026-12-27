@@ -6,7 +6,7 @@
 
 **1단계(데이터 핵심)**, **2단계(첫 공개)**, **3단계(로그인과 권한)**, **4단계(산학협력)**, **5단계(Laravel 취업관리)**, **6단계(클라우드 설계)**, **7단계(AI와 음성)** 를 마쳤습니다. 지금은 8단계(제출 준비)를 진행하고 있습니다. 가상 데이터를 만들어 원천에 넣고, 수집·검증·정제하고, 저장된 원본으로 다시 처리하고, 지표를 계산해 독립 검산과 비교하고, 인원이 적은 집단을 숨기고, 서비스 DB에 게시하고, 통합 대시보드와 데이터 운영 화면에서 보는 것까지 됩니다. 대학별 로그인 서버로 로그인해 권한에 맞는 학생만 보고, 산학협력 실적 엑셀을 올려 목표와 실적을 비교할 수 있습니다. 성과와 규정을 글이나 말로 물으면 AI가 권한 안에서 조회해 근거와 함께 답합니다.
 
-**공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 첫 화면이 2초쯤 걸립니다)
+**공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 로그인해서 대시보드가 나오기까지 [2.1초](docs/results/phase-2.md)쯤 걸립니다)
 
 ## 문서
 
@@ -19,11 +19,25 @@
 | [취업관리 시스템 분석](docs/04_career-analysis.md) | 가상의 기존 시스템의 구조와 문제점, 고치는 순서 |
 | [취업관리 시스템 API](docs/05_career-api.md) | 요청과 응답, 토큰, 수집기의 처리 |
 | [클라우드 구성안](docs/06_cloud-design.md) | AWS로 옮길 때의 구성과 이유, 바꿔야 할 코드 |
-| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md), [6단계 결과](docs/results/phase-6.md), [7단계 결과](docs/results/phase-7.md) | 실행한 시험과 실측값 |
+| [사용권 목록](docs/07_licenses.md) | 외부 라이브러리, 이미지, 도구의 버전과 사용권 |
+| [1단계 결과](docs/results/phase-1.md), [2단계 결과](docs/results/phase-2.md), [3단계 결과](docs/results/phase-3.md), [4단계 결과](docs/results/phase-4.md), [5단계 결과](docs/results/phase-5.md), [6단계 결과](docs/results/phase-6.md), [7단계 결과](docs/results/phase-7.md), [8단계 결과](docs/results/phase-8.md) | 실행한 시험과 실측값 |
+
+## 실측 결과
+
+목표는 만들기 전에 정한 값이고, 실측은 가상 데이터로 직접 잰 값입니다. 재는 방법과 조건은 근거 문서에 있습니다.
+
+| 항목 | 목표 | 실측 | 근거 |
+|---|---|---|---|
+| 일부러 넣은 오류의 격리 | 넣은 목록과 같음 | 격리한 행과 사유가 완전히 같음 | [1단계 결과](docs/results/phase-1.md) |
+| 지표 계산 | 독립 검산과 같음 | 지표 15개의 분자와 분모가 모두 같음 | [1단계 결과](docs/results/phase-1.md) |
+| 공개 DB의 크기 | 200MB 이하 | 54.5MB | [3단계 결과](docs/results/phase-3.md) |
+| 공개 데모의 대시보드 | 정하지 않음 | 가운데 값 0.39초 (8번) | [2단계 결과](docs/results/phase-2.md) |
+| AI 답변 90회에서 조회 결과에 없는 숫자 | 0건 | 0건 | [7단계 결과](docs/results/phase-7.md) |
+| AI에 보낸 학생 정보와 다른 대학의 규정 | 0건 | 0건 | [7단계 결과](docs/results/phase-7.md) |
 
 ## 로컬 실행
 
-필요한 것: Docker(Compose 포함), [uv](https://docs.astral.sh/uv/), 디스크 여유 약 25GB, 메모리 8GB 이상 권장
+필요한 것: Docker(Compose 포함), [uv](https://docs.astral.sh/uv/), 디스크 여유 25GB, 메모리 8GB 이상 권장. 이미지에만 약 [21GB](docs/results/phase-1.md)를 씁니다
 
 Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하지 않았습니다.
 
@@ -33,7 +47,7 @@ Linux amd64에서 확인했습니다. Mac과 Windows에서는 아직 확인하�
 uv run python scripts/init_env.py
 ```
 
-**2. Glue 이미지 받기** (처음 한 번). 디스크를 약 12GB 쓰며 회선에 따라 오래 걸립니다.
+**2. Glue 이미지 받기** (처음 한 번). 디스크를 [12.2GB](docs/results/phase-1.md) 쓰며 회선에 따라 오래 걸립니다.
 
 ```bash
 docker compose --profile job pull glue
@@ -59,7 +73,7 @@ docker compose down
 
 ### 가상 데이터 만들기
 
-Docker 없이 실행할 수 있습니다. 두 대학의 원천 데이터를 `data/`에 약 10초 만에 만듭니다(약 50MB, 저장소에는 올라가지 않음). 난수 시드가 고정되어 있어 누가 실행해도 같은 파일이 나옵니다.
+Docker 없이 실행할 수 있습니다. 두 대학의 원천 데이터를 `data/`에 약 10초 만에 만듭니다(약 50MB, 저장소에는 올라가지 않음. [잰 기록](docs/results/phase-1.md)). 난수 시드가 고정되어 있어 누가 실행해도 같은 파일이 나옵니다.
 
 ```bash
 uv run python -m generator
@@ -215,7 +229,7 @@ uv run python -m pipeline publish --day 2026-12-19
 
 '말로 묻기'와 '답변 듣기'는 브라우저에 들어 있는 기능이라 설정할 것이 없습니다. 말소리는 브라우저를 만든 회사의 서버로 보내질 수 있고, 이 플랫폼은 받지 않습니다. 말로 묻기를 지원하지 않는 브라우저에서는 글로 묻습니다. `localhost`가 아닌 주소에서는 HTTPS로 열어야 마이크를 쓸 수 있습니다.
 
-한 사람이 하루에 30번까지 물을 수 있습니다. 실제 LLM에 평가 질문 30개를 3회씩 묻는 평가는 6분쯤 걸리며, 로컬 서비스 DB를 복사해 쓰고 지웁니다.
+한 사람이 하루에 30번까지 물을 수 있습니다. 실제 LLM에 평가 질문 30개를 3회씩 묻는 평가는 [4.8분](docs/results/phase-7.md) 걸렸으며, 로컬 서비스 DB를 복사해 쓰고 지웁니다.
 
 ```bash
 uv run python tests/web/evaluate.py
@@ -223,7 +237,7 @@ uv run python tests/web/evaluate.py
 
 ### 대학 계정으로 로그인 (SSO)
 
-대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 600MB 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다. 학생과 교수 계정은 게시한 데이터에서 한 명씩 고르므로 **게시한 뒤에** 실행하고, 서비스 DB를 새로 만들었으면 다시 실행합니다.
+대학마다 따로 있는 로그인 서버를 로컬의 Keycloak으로 재현합니다. 메모리를 약 [475MB](docs/results/phase-8.md) 쓰며, 체험 로그인만 볼 때는 필요 없습니다. `scripts/init_env.py`를 한 번 더 실행해 빠진 항목을 더한 뒤, 로그인 서버의 설정과 가상 사용자를 만듭니다. 학생과 교수 계정은 게시한 데이터에서 한 명씩 고르므로 **게시한 뒤에** 실행하고, 서비스 DB를 새로 만들었으면 다시 실행합니다.
 
 ```bash
 uv run python -m pipeline.sso
@@ -291,7 +305,7 @@ uv run pytest tests/local/test_neon.py -s
 
 공개 데모에는 `LLM_API_KEY`를 넣지 않습니다. 'AI 분석' 화면은 예시 답변임을 밝히고 보여줍니다.
 
-배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. `DEMO_URL`에는 배포한 주소를 넣고, 로컬 `service-db`에는 올린 것과 같은 결과가 있어야 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 3분쯤 걸립니다.
+배포한 뒤 공개 화면이 같은 결과를 올린 로컬 화면과 같은지 확인합니다. `web` 폴더에서 `npm run build`를 먼저 합니다. `DEMO_URL`에는 배포한 주소를 넣고, 로컬 `service-db`에는 올린 것과 같은 결과가 있어야 합니다. 짧은 시간에 많이 열면 Vercel이 자동 접속으로 보고 막으므로 천천히 하나씩 열며, 모두 약 [9분](docs/results/phase-7.md) 걸립니다. 도중에 막히면 몇 분 뒤에 다시 실행합니다.
 
 ```bash
 DEMO_URL=https://campus-data-platform-lac.vercel.app npm --prefix web test -- -c public.config.ts

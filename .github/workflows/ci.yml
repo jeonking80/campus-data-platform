@@ -20,6 +20,17 @@ jobs:
       - run: python3 docs/design/check_test_list.py
       - run: python3 docs/design/metric_check.py
 
+  repo:
+    name: 저장소 점검 (수치의 근거, 이력의 비밀값, 사용권)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}    # 모든 커밋을 검사한다
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.11.32"}
+      - run: uv run --locked --no-group spark pytest tests/repo
+
   unit:
     name: 가상 데이터 생성기 시험 (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
@@ -98,7 +109,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {version: "0.11.32"}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: {node-version: "22"}
+        with: {node-version: "22.24.0"}
       - run: npm ci
         working-directory: web
       - run: npm run build
