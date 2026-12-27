@@ -82,7 +82,8 @@ export default async function Metric({ params, searchParams }: { params: Promise
           ...(change(code, row) ? ([['전년 비교', change(code, row)?.replace('전년 비교 ', '')]] as [string, string][]) : []),
         ])}
         <p className="help">
-          {formula} {row.period_state && PERIOD_HELP[row.period_state]}
+          {formula}
+          {row.period_state && PERIOD_HELP[row.period_state] && <> <br />{PERIOD_HELP[row.period_state]}</>}
         </p>
       </section>
       {goal && (
