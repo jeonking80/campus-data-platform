@@ -72,6 +72,20 @@ export function TrendChart({ series, main, to, height = 290 }: { series: Series[
   const values = shown.flatMap((s) => s.points.flatMap((p) => p.value ?? []))
   const scale = unit === '%' ? ticks(Math.max(0, Math.min(...values) - 5), Math.max(...values) + 3, 100) : ticks(0, Math.max(...values) * 1.08)
   const open = data.find((d) => d.note)?.note
+  // 고른 지표의 값. 바로 위로 다른 선이 지나가면 점 아래에 적는다
+  const label = (noted: boolean) =>
+    function Value({ x, y, width, index }: { x?: unknown; y?: unknown; width?: unknown; index?: number }) {
+      const year = years[index ?? -1]
+      const value = shown.find((s) => s.code === main)?.points.find((p) => p.year === year)?.value
+      if (year === undefined || value == null || !!data[index!]?.note !== noted) return null
+      const span = scale.at(-1)! - scale[0]!
+      const under = shown.some((s) => s.code !== main && (at(s, year)?.value ?? -Infinity) > value && at(s, year)!.value! < value + span * 0.12)
+      return (
+        <text x={Number(x) + Number(width ?? 0) / 2} y={Number(y) + (under ? 22 : -10)} textAnchor="middle" {...LABEL}>
+          {amount(main, String(value))}
+        </text>
+      )
+    }
   return (
     <div aria-hidden="true">
       <div className="mb-2 flex flex-wrap items-center gap-1 text-xs">
@@ -127,7 +141,6 @@ export function TrendChart({ series, main, to, height = 290 }: { series: Series[
             .flatMap(({ code }) => {
               const on = code === main
               const look = { type: 'linear' as const, stroke: colorOf(code), strokeWidth: on ? 2.5 : 1.75, strokeOpacity: on ? 1 : 0.55, isAnimationActive: false, activeDot: { r: 5, strokeWidth: 2, stroke: 'var(--surface)' } }
-              const label = on && <LabelList position="top" offset={10} formatter={(v) => (v == null ? '' : amount(code, String(v)))} style={LABEL} />
               return [
                 <Line
                   key={`${code}~`}
@@ -138,25 +151,10 @@ export function TrendChart({ series, main, to, height = 290 }: { series: Series[
                     data[index]?.note && cy != null ? <circle key={index} cx={cx} cy={cy} r={on ? 4.5 : 3.5} fill="var(--surface)" stroke={colorOf(code)} strokeWidth={2} strokeDasharray="0" /> : <g key={index} />
                   }
                 >
-                  {on && (
-                    <LabelList
-                      position="top"
-                      offset={10}
-                      valueAccessor={(_: unknown, index: number) =>
-                        data[index]?.note
-                          ? (at(
-                              shown.find((s) => s.code === code)!,
-                              years[index]!,
-                            )?.value ?? undefined)
-                          : undefined
-                      }
-                      formatter={(v) => (v == null ? '' : amount(code, String(v)))}
-                      style={LABEL}
-                    />
-                  )}
+                  {on && <LabelList content={label(true)} />}
                 </Line>,
                 <Line key={code} dataKey={code} {...look} dot={{ r: on ? 4 : 3, fill: colorOf(code), fillOpacity: 1, strokeWidth: 0 }}>
-                  {label}
+                  {on && <LabelList content={label(false)} />}
                 </Line>,
               ]
             })}
@@ -213,17 +211,25 @@ export function YearBars({ code, bars, year, to }: { code: MetricCode; bars: Yea
                 shape={(p) => {
                   const { x, y, width, height: h } = p
                   const payload = p.payload as YearBar | undefined
-                  // 막대와 같은 눈금으로 목표의 높이를 구한다
-                  const goal = payload?.target && payload.value ? y + h - (h * payload.target) / payload.value : null
                   return (
                     <g>
                       <path d={`M${x},${y + h}v${-Math.max(0, h - 4)}q0,-4 4,-4h${width - 8}q4,0 4,4v${Math.max(0, h - 4)}z`} fill={payload?.year === year ? 'var(--brand)' : 'var(--below)'} />
                       <text x={x + width / 2} y={h > 28 ? y + 18 : y - 8} textAnchor="middle" fontSize={12} fontWeight={650} fill={h > 28 && payload?.year === year ? 'var(--surface)' : 'var(--ink)'}>
                         {say(payload?.value)}
                       </text>
-                      {goal !== null && <line x1={x - 8} x2={x + width + 8} y1={goal} y2={goal} stroke="var(--ink)" strokeWidth={2} />}
                     </g>
                   )
+                }}
+              />
+              {/* 실적이 없는 해에도 목표는 보인다 */}
+              <Line
+                dataKey="target"
+                stroke="none"
+                activeDot={false}
+                isAnimationActive={false}
+                dot={({ cx, cy, index, points }) => {
+                  const half = points[1] ? Math.min(36, Math.abs(points[1].x! - points[0]!.x!) * 0.42) : 36
+                  return cy == null ? <g key={index} /> : <line key={index} className="goal" x1={cx! - half} x2={cx! + half} y1={cy} y2={cy} stroke="var(--ink)" strokeWidth={2} />
                 }}
               />
             </BarChart>
@@ -234,17 +240,21 @@ export function YearBars({ code, bars, year, to }: { code: MetricCode; bars: Yea
   )
 }
 
-/** 지난 흐름을 보여주는 작은 선. 마지막 점이 고른 연도다. alone: 그해가 진행 중이면 지난해와 잇지 않는다 */
-export function Spark({ values, alone }: { values: (number | null)[]; alone: boolean }) {
+/** 지난 흐름을 보여주는 작은 선. 마지막 점이 고른 연도다. open: 끝나지 않은 기간의 이름. 큰 그래프처럼 속이 빈 점으로 찍고, 잠정은 점선으로 잇고 진행 중은 잇지 않는다 */
+export function Spark({ values, open }: { values: (number | null)[]; open: string | null }) {
   const known = values.flatMap((v, i) => (v === null ? [] : [{ v, i }]))
   if (known.length < 2) return <div className="h-7" />
   const [low, high] = [Math.min(...known.map((k) => k.v)), Math.max(...known.map((k) => k.v))]
   const points = known.map(({ v, i }) => [4 + (i / (values.length - 1)) * 92, high === low ? 14 : 23 - ((v - low) / (high - low)) * 18] as const)
   const [x, y] = points.at(-1)!
+  const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeOpacity: 0.55, vectorEffect: 'non-scaling-stroke' } as const
+  const dot = { x1: x, x2: x, y1: y, y2: y, strokeLinecap: 'round', vectorEffect: 'non-scaling-stroke' } as const
   return (
     <svg className="block h-7 w-full overflow-visible text-brand" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={(alone ? points.slice(0, -1) : points).map((p) => p.join()).join(' ')} fill="none" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.55" vectorEffect="non-scaling-stroke" />
-      <line x1={x} x2={x} y1={y} y2={y} stroke="currentColor" strokeWidth="6" strokeOpacity={alone ? 0.45 : 1} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      <polyline points={(open ? points.slice(0, -1) : points).join(' ')} {...line} />
+      {open === PERIOD.PROVISIONAL && <polyline points={points.slice(-2).join(' ')} {...line} strokeDasharray="3 3" />}
+      <line {...dot} stroke="currentColor" strokeWidth="7" />
+      {open && <line {...dot} stroke="var(--surface)" strokeWidth="3.5" />}
     </svg>
   )
 }

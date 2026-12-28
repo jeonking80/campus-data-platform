@@ -87,27 +87,32 @@ function Kpi({ code, row, before, on, pick, values }: { code: MetricCode; row: R
   const { name } = METRICS[code]
   const shown = show(code, row)
   const last = versus(code, row, before)
+  const made = parts(code, row)
   return (
     <article
       className={cn('tile relative rounded-xl border bg-surface px-2.5 pt-2.5 pb-3 transition-shadow sm:px-3.5 hover:shadow-pop', on ? 'border-brand shadow-[inset_0_0_0_1px_var(--brand)]' : 'border-line')}
       aria-label={name}
-      data-hint={parts(code, row) ?? undefined}
+      data-hint={made ?? undefined}
     >
       <h3 className="text-[13px] font-medium text-muted">
         <button
           type="button"
           className="text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-0 focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-brand"
           aria-pressed={on}
+          aria-describedby={made ? `made-${code}` : undefined}
           onClick={pick}
         >
           {name}
         </button>
       </h3>
       <p className={cn('mt-0.5 leading-8 tabular-nums', shown.kind === 'OK' ? 'text-xl font-bold tracking-tight sm:text-[23px]' : 'absent text-base font-semibold')}>{shown.text}</p>
-      <p className={cn('min-h-[18px] text-xs text-muted', last?.trend)}>{last?.text}</p>
+      <p className={cn('min-h-[18px] text-[11px] whitespace-nowrap text-muted sm:text-xs', last?.trend)}>{last?.text}</p>
       <div className="mt-1.5">
-        <Spark values={values} alone={row?.period_state === 'IN_PROGRESS'} />
+        <Spark values={values} open={PERIOD[row?.period_state ?? 'FINAL'] ?? null} />
       </div>
+      <span id={`made-${code}`} hidden>
+        {made}
+      </span>
     </article>
   )
 }

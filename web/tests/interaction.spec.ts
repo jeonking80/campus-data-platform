@@ -121,6 +121,11 @@ test('손가락으로 물음표를 누르면 도움말이 화면 안에 뜬다',
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   await small.locator('h1').tap()
   await expect(tip(small)).toHaveCount(0)
+  // 지표 카드를 누르면 그래프가 바뀌면서 분자와 분모도 뜬다
+  const card = small.getByRole('article', { name: '취업 정보 확보율' })
+  await card.tap()
+  await expect(card.getByRole('button')).toHaveAttribute('aria-pressed', 'true')
+  await expect(tip(small)).toHaveText((await card.getAttribute('data-hint'))!)
   await phone.close()
 })
 
@@ -135,4 +140,52 @@ test('학생 상세의 긴 이메일은 낱말 가운데서 끊기지 않는다'
     })
     expect(lines, String(width)).toEqual([1, 1])
   }
+})
+
+test('도움말은 안의 글을 누르거나 끌어도 남고, 같은 단추나 바깥을 누르면 닫힌다', async ({ page, as }) => {
+  await as(GAON)
+  const mark = page.getByRole('button', { name: '표시 기준' })
+  await mark.click()
+  const box = (await tip(page).boundingBox())!
+  await page.mouse.click(box.x + 60, box.y + 30)
+  await expect(tip(page)).toHaveCount(1)
+  // 글을 끌어 고르다가 바깥에서 놓아도, 마우스가 떠나도 남는다
+  await page.mouse.move(box.x + 60, box.y + 30)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 80, box.y + box.height + 60, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForTimeout(400)
+  await expect(tip(page)).toHaveCount(1)
+  await mark.click()
+  await expect(tip(page)).toHaveCount(0)
+  await mark.click()
+  await expect(tip(page)).toHaveCount(1)
+  await page.locator('h1').click()
+  await expect(tip(page)).toHaveCount(0)
+})
+
+test('지표 카드의 분자와 분모를 화면 낭독기도 읽는다', async ({ page, as }) => {
+  await as(GAON)
+  const card = page.getByRole('article', { name: '취업률' })
+  await expect(card.getByRole('button')).toHaveAccessibleDescription((await card.getAttribute('data-hint'))!)
+})
+
+test('표에 세로 스크롤이 생기지 않는다', async ({ page, as }) => {
+  await as(GAON)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const url of ['/dashboard', '/industry']) {
+      await page.goto(url)
+      expect(await page.locator('.scroll').evaluateAll((all) => all.filter((e) => e.scrollHeight > e.clientHeight).map((e) => e.getAttribute('aria-label')))).toEqual([])
+    }
+  }
+})
+
+test('실적을 계산할 수 없는 해에도 그해의 목표 선이 그려진다', async ({ page, as }) => {
+  await as(GAON, '/industry')
+  await page.goto('/industry/INTERN_STUDENT_RATE?year=2026')
+  const rows = (await table(page, /^연도별/)).slice(1)
+  const goals = rows.filter((r) => /\d/.test(r[4]!))
+  expect(goals.some((r) => r[3] === '계산 불가')).toBe(true)
+  await expect(page.locator('.recharts-surface .goal')).toHaveCount(goals.length)
 })

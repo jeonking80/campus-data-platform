@@ -122,8 +122,8 @@
   .years a:hover { color: var(--ink); }
   .years a[aria-current] { font-weight: 650; color: var(--ink); background: var(--surface); box-shadow: 0 1px 2px rgb(16 24 40 / 0.12); }
   .pages { margin-top: 12px; }
-  .subtabs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
-  .subtabs a, .subtabs button { margin-bottom: -1px; padding: 8px 1px 9px; font-size: 14px; font-weight: 500; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+  .subtabs { display: flex; gap: clamp(14px, 4vw, 22px); overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px var(--line); }
+  .subtabs a, .subtabs button { flex: none; padding: 8px 1px 9px; font-size: clamp(13px, 3.4vw, 14px); font-weight: 500; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
   .subtabs a:hover, .subtabs button:hover { color: var(--ink); }
   .subtabs a[aria-current], .subtabs button[data-state=active] { font-weight: 650; color: var(--ink); border-color: var(--ink); }
 
@@ -160,6 +160,7 @@
   .track .bar { position: absolute; inset: 0 auto 0 0; background: var(--brand); border-radius: 4px; }
   .track .bar.below { background: var(--below); }
   .track .line { position: absolute; top: -12px; bottom: -12px; border-left: 1px dashed var(--muted); }
+  tr:last-child .track .line { bottom: -8px; }
   .amount { display: inline-block; width: 4.5rem; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   .mini-track { display: inline-block; width: 72px; height: 6px; margin-right: 10px; vertical-align: middle; background: var(--mute-soft); border-radius: 3px; }
   .mini-track .fill { display: block; height: 100%; background: var(--tone-mark); border-radius: 3px; }

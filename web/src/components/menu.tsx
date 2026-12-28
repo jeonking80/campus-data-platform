@@ -20,7 +20,7 @@ export function Menu({ screens }: { screens: { href: string; name: string }[] })
             href={href}
             prefetch={false}
             aria-current={path === href || path.startsWith(`${href}/`) ? 'page' : undefined}
-            className="flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-2 text-center text-[11px] leading-tight font-medium text-muted transition-colors hover:text-ink aria-[current]:font-semibold aria-[current]:text-link lg:flex-none lg:rounded-[10px] lg:py-2.5 lg:hover:bg-sunken lg:aria-[current]:bg-brand-soft"
+            className="flex min-w-0 flex-1 flex-col items-center gap-1 px-1 py-2 text-center text-[11px] leading-tight font-medium text-muted transition-colors hover:text-ink aria-[current]:font-semibold aria-[current]:text-link lg:flex-none lg:rounded-[10px] lg:px-0 lg:py-2.5 lg:hover:bg-sunken lg:aria-[current]:bg-brand-soft"
           >
             <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
             {name}

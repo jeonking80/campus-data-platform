@@ -6,13 +6,16 @@ const HOST = '[data-tip], [data-term], [data-hint]'
 const GAP = 8
 
 /** 도움말을 띄우는 곳 하나. data-tip은 도움말의 id, data-term은 화면의 말, data-hint는 그대로 보여줄 글이다.
- *  마우스로 가리키거나, 키보드로 초점을 옮기거나, 손가락으로 누르면 뜬다. Esc로 닫는다 */
+ *  마우스로 가리키거나, 키보드로 초점을 옮기거나, 손가락으로 누르면 뜬다. 누르면 고정되고, 다시 누르거나 바깥을 누르거나 Esc로 닫는다 */
 export function Tips() {
   const shared = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let host: HTMLElement | null = null
     let box: HTMLElement | null = null
     let timer = 0
+    let pinned = false
+    let pressed: 'box' | 'host' | null = null // 지금 누르고 있는 곳
+    let touch = false
 
     const boxOf = (at: HTMLElement): HTMLElement | null => {
       if (at.dataset.tip) return document.getElementById(at.dataset.tip)
@@ -35,6 +38,7 @@ export function Tips() {
       clearTimeout(timer)
       if (box?.isConnected && box.matches(':popover-open')) box.hidePopover()
       host = box = null
+      pinned = false
     }
     const show = (at: HTMLElement) => {
       clearTimeout(timer)
@@ -51,7 +55,7 @@ export function Tips() {
     const inside = (e: Event) => !!box && !!near(e) && box.contains(near(e))
 
     const over = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') return
+      if (e.pointerType !== 'mouse' || pinned) return
       if (inside(e)) return clearTimeout(timer) // 글을 읽거나 고르는 동안에는 닫지 않는다
       const at = hostOf(e)
       clearTimeout(timer)
@@ -62,16 +66,32 @@ export function Tips() {
       const at = hostOf(e)
       if (at && near(e)?.matches(':focus-visible, input, textarea, select')) show(at)
     }
-    const blur = () => hide()
+    const down = (e: PointerEvent) => {
+      pressed = inside(e) ? 'box' : host && near(e) && host.contains(near(e)) ? 'host' : null
+      touch = e.pointerType !== 'mouse'
+    }
+    // 도움말의 글을 누르거나 끌어 고르면 초점이 단추를 떠나지만 닫지 않는다
+    const blur = () => pressed || hide()
     const click = (e: MouseEvent) => {
-      if (inside(e)) return
+      const from = pressed
+      pressed = null
+      if (inside(e) || from === 'box') return
       const at = hostOf(e)
-      const opener = near(e)?.closest('.tip-mark, .tip-word, [data-term]')
-      if (at && opener) show(at)
+      const control = near(e)?.closest('a, button, summary')
+      if (at && (control ? control.matches('.tip-mark, .tip-word') : near(e)?.closest('[data-term]'))) {
+        // 가리켜서 이미 떠 있으면 고정하고, 고정된 것은 닫는다
+        if (pinned && at === host) return hide()
+        show(at)
+        pinned = !!box
+      } else if (at && (at.dataset.term || (touch && at.dataset.hint && !control?.matches('a, summary')))) show(at)
       else if (!near(e)?.closest('input, textarea, select, label')) hide()
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && hide()
+    const key = (e: KeyboardEvent) => {
+      pressed = null
+      if (e.key === 'Escape') hide()
+    }
 
+    document.addEventListener('pointerdown', down)
     document.addEventListener('pointerover', over)
     document.addEventListener('focusin', focus)
     document.addEventListener('focusout', blur)
@@ -82,6 +102,7 @@ export function Tips() {
     window.addEventListener('resize', place)
     return () => {
       hide()
+      document.removeEventListener('pointerdown', down)
       document.removeEventListener('pointerover', over)
       document.removeEventListener('focusin', focus)
       document.removeEventListener('focusout', blur)

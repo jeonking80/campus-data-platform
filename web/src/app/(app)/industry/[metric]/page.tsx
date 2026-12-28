@@ -24,6 +24,7 @@ const TERMS = [
   ['달성', '달성률 100% 이상. 이 서비스가 정한 기준이며 공식 평가 기준이 아님'],
   ['진행', '달성률 80% 이상 100% 미만'],
   ['미달 주의', '달성률 80% 미만'],
+  ['기준연도 값', '산학협력 엑셀의 사업목표 시트에 적힌 값. 이 서비스가 원천으로 계산한 그해 실적과 다를 수 있음'],
   ['기준연도 대비', '사업을 시작한 해의 값에서 얼마나 늘거나 줄었는지. 괄호는 차이. 진행 중인 해는 아직 다 채운 값이 아님'],
   ['진행 중', PERIOD_HELP.IN_PROGRESS],
   ['잠정', PERIOD_HELP.PROVISIONAL],
@@ -150,7 +151,9 @@ export default async function Metric({ params, searchParams }: { params: Promise
                   <dd>{target(code, row)}</dd>
                 </div>
                 <div>
-                  <dt>{row.base_year ? `기준연도(${row.base_year}년) 값` : '기준연도 값'}</dt>
+                  <dt>
+                    <span data-term="기준연도 값">{row.base_year ? `기준연도(${row.base_year}년) 값` : '기준연도 값'}</span>
+                  </dt>
                   <dd>{row.base_value === null ? '–' : amount(code, row.base_value)}</dd>
                 </div>
                 <div>

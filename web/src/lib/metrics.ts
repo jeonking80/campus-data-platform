@@ -128,8 +128,8 @@ export class Metrics {
 export function versus(code: MetricCode, row: Row | undefined, before: Row | undefined): { text: string; trend: '' | 'up' | 'down' } | null {
   if (row?.status !== 'OK') return null
   if (row.period_state === 'PROVISIONAL' || row.period_state === 'IN_PROGRESS') {
-    if (before?.status !== 'OK') return null
-    return { text: `${before.ref_year}년${row.period_state === 'IN_PROGRESS' ? ' 전체' : ''} ${show(code, before).text}`, trend: '' }
+    const whole = row.period_state === 'IN_PROGRESS' && before?.status === 'OK' ? ' 전체' : ''
+    return { text: `${row.ref_year - 1}년${whole} ${show(code, before).text}`, trend: '' }
   }
   const text = change(code, row)
   const diff = row.yoy_status === 'OK' ? Number(row.yoy_diff) : 0

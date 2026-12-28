@@ -64,7 +64,7 @@ for (const [id, name, user, version] of [[1, '가온대학교', GAON, 1], [2, '�
         // 끝나지 않은 기간은 지난해와의 차이가 아니라 지난해 값을 적는다. 덜 찬 값을 뺀 차이는 떨어진 것처럼 보인다
         const before = at(code, year - 1)
         const open = row?.state !== 'FINAL'
-        const last = row?.value == null ? '' : !open ? (row.yoy ?? '') : before?.value == null ? '' : `${year - 1}년${row.state === 'IN_PROGRESS' ? ' 전체' : ''} ${before.text}`
+        const last = row?.value == null ? '' : !open ? (row.yoy ?? '') : `${year - 1}년${row.state === 'IN_PROGRESS' && before?.value != null ? ' 전체' : ''} ${before?.text ?? NONE}`
         await expect(tile.locator('h3, p'), `${year} ${code}`).toHaveText([title, row?.text ?? NONE, last])
         if (open) await expect(tile.locator('.up, .down')).toHaveCount(0)
         // 분자와 분모는 카드를 가리키면 보인다
@@ -135,11 +135,11 @@ test('WEB-02 0.0%, 비공개, 계산 불가, 데이터 없음을 서로 다르�
   await expect(page.locator('.terms dt')).toHaveText(['비공개', '계산 불가', '데이터 없음', '잠정, 진행 중'])
 })
 
-test('WEB-02 지난해가 비공개이면 견주는 줄에도 아무 값이 없다', async ({ page, as }) => {
+test('WEB-02 지난해가 비공개이면 견주는 줄에도 값이 없고 비공개라고 적는다', async ({ page, as }) => {
   const { at } = await answers(2, 2)
   expect(at('EMP_RATE', 2025).text).toBe('비공개')
   await as(NURI)
-  await expect(page.getByRole('article', { name: '취업률', exact: true }).locator('p')).toHaveText([at('EMP_RATE', 2026).text, ''])
+  await expect(page.getByRole('article', { name: '취업률', exact: true }).locator('p')).toHaveText([at('EMP_RATE', 2026).text, '2025년 비공개'])
 })
 
 test('WEB-03 갱신에 실패하면 직전 기준일과 실패한 원천을 보여준다', async ({ page, as }) => {
