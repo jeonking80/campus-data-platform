@@ -8,11 +8,13 @@
 
 **공개 데모: https://campus-data-platform-lac.vercel.app** (가입 없이 체험할 역할을 골라 들어갑니다. 한동안 아무도 쓰지 않았으면 로그인해서 대시보드가 나오기까지 [2.1초](docs/results/phase-2.md)쯤 걸립니다)
 
-**[시연 영상](docs/media/demo.mp4)** (소리 없이 자막으로 시나리오 1~7을 보여줍니다) · **[요약 PDF](docs/summary.pdf)** (A4 두 쪽)
+[![시연 영상 보기. 흩어진 데이터를 믿을 수 있는 하나의 숫자로](docs/media/demo-poster.webp)](docs/media/demo.mp4)
+
+**[시연 영상](docs/media/demo.mp4)** (수집부터 AI 분석까지, AI 음성 해설과 자막) · **[요약 PDF](docs/summary.pdf)** (A4 두 쪽)
 
 | 통합 대시보드 | 데이터 운영 |
 |---|---|
-| ![가온대의 통합 대시보드. 취업률과 분자, 분모, 전년 대비를 보여준다](docs/media/dashboard.webp) | ![데이터 운영 화면. 모든 대학의 입력 1,205, 적재 1,200, 격리 5가 맞음으로 표시된다](docs/media/operations.webp) |
+| ![통합 대시보드. 핵심 지표 8개, 취업률 추이와 학과별 취업률, 목표에 못 미친 항목을 보여준다](docs/media/dashboard.webp) | ![데이터 운영 화면. 대학별 수집 결과와 격리한 행의 사유, 원천별 상태를 보여준다](docs/media/operations.webp) |
 
 ## 문서
 
